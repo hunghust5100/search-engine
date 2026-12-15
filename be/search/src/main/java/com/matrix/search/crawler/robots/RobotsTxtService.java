@@ -1,6 +1,7 @@
 package com.matrix.search.crawler.robots;
 
 import com.matrix.search.config.CrawlerConfig;
+import com.matrix.search.crawler.filter.UrlFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.Connection;
@@ -14,23 +15,27 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Fetches, parses and caches {@code robots.txt} rules per origin, scoped to the
  * configured crawler user agent.
  *
- * <p>Behaviour follows the robots exclusion protocol conventions used by major crawlers:
- * a 401/403 response disallows everything, any other missing or unreachable robots.txt
- * allows everything, and the most specific matching user-agent group wins (falling back
- * to the {@code *} group).</p>
+ * <p>A missing file permits crawling. Network errors, server errors and explicit access
+ * denials block crawling. Groups for the configured bot are combined, with the
+ * {@code *} group used when no bot group exists.</p>
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class RobotsTxtService {
 
+    private static final int MAX_ROBOTS_BYTES = 512 * 1024;
+    private static final int MAX_ROBOTS_REDIRECTS = 5;
+
     private final CrawlerConfig config;
+    private final UrlFilter urlFilter;
     private final ConcurrentHashMap<String, RobotsRules> rulesByOrigin = new ConcurrentHashMap<>();
 
     /**
@@ -80,27 +85,40 @@ public class RobotsTxtService {
 
     private RobotsRules fetchRules(String origin) {
         String robotsUrl = origin + "/robots.txt";
+        String currentUrl = robotsUrl;
         try {
-            Connection.Response response = Jsoup.connect(robotsUrl)
-                    .userAgent(config.getUserAgent())
-                    .timeout(config.getTimeoutMs())
-                    .ignoreHttpErrors(true)
-                    .followRedirects(true)
-                    .execute();
-            int status = response.statusCode();
-            if (status == 200) {
-                return parse(response.body(), botToken());
-            }
-            if (status == 401 || status == 403) {
-                log.info("robots.txt at {} returned {}; disallowing all crawling for this origin", robotsUrl, status);
+            for (int redirects = 0; redirects <= MAX_ROBOTS_REDIRECTS; redirects++) {
+                Connection.Response response = Jsoup.connect(currentUrl)
+                        .userAgent(config.getUserAgent())
+                        .timeout(config.getTimeoutMs())
+                        .ignoreHttpErrors(true)
+                        .ignoreContentType(true)
+                        .maxBodySize(MAX_ROBOTS_BYTES)
+                        .followRedirects(false)
+                        .execute();
+                int status = response.statusCode();
+                if (status >= 200 && status < 300 && status != 206) {
+                    return parse(response.charset("UTF-8").readBody(), botToken());
+                }
+                response.bodyStream().close();
+                if (status >= 400 && status < 500 && status != 401 && status != 403 && status != 429) {
+                    log.debug("robots.txt at {} returned {}; crawling permitted", robotsUrl, status);
+                    return RobotsRules.ALLOW_ALL;
+                }
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    Optional<String> target = urlFilter.normalizeAndFilter(response.header("Location"), currentUrl);
+                    if (target.isPresent() && redirects < MAX_ROBOTS_REDIRECTS) {
+                        currentUrl = target.get();
+                        continue;
+                    }
+                }
+                log.info("No usable robots.txt at {} (HTTP {}); crawling disallowed", robotsUrl, status);
                 return RobotsRules.disallowAll();
             }
-            log.info("robots.txt at {} returned {}; crawling permitted", robotsUrl, status);
-            return RobotsRules.ALLOW_ALL;
-        } catch (IOException | RuntimeException e) {
-            log.info("No usable robots.txt at {} ({}); crawling permitted", robotsUrl, e.getMessage());
-            return RobotsRules.ALLOW_ALL;
+        } catch (IOException | IllegalArgumentException e) {
+            log.info("No usable robots.txt at {} ({}); crawling disallowed", robotsUrl, e.getMessage());
         }
+        return RobotsRules.disallowAll();
     }
 
     /**
@@ -112,7 +130,10 @@ public class RobotsTxtService {
         List<String> currentAgents = new ArrayList<>();
         boolean afterDirective = false;
 
-        for (String rawLine : body.split("\n")) {
+        if (body.startsWith("\uFEFF")) {
+            body = body.substring(1);
+        }
+        for (String rawLine : body.split("\\R")) {
             String line = stripComment(rawLine).trim();
             if (line.isEmpty()) {
                 continue;
@@ -137,19 +158,18 @@ public class RobotsTxtService {
                 continue;
             }
 
-            // An empty directive value has no effect (an empty Disallow means allow all).
-            if (value.isEmpty()) {
-                continue;
-            }
-            afterDirective = true;
             switch (directive) {
                 case "allow", "disallow" -> {
+                    afterDirective = true;
                     for (String agent : currentAgents) {
-                        groups.computeIfAbsent(agent, a -> new Group())
-                                .rules.add(new RobotsRules.Rule(value, "allow".equals(directive)));
+                        Group group = groups.computeIfAbsent(agent, a -> new Group());
+                        if (value.startsWith("/")) {
+                            group.rules.add(new RobotsRules.Rule(value, "allow".equals(directive)));
+                        }
                     }
                 }
                 case "crawl-delay" -> {
+                    afterDirective = true;
                     long delayMs = parseDelayMs(value);
                     if (delayMs >= 0) {
                         for (String agent : currentAgents) {
@@ -176,7 +196,10 @@ public class RobotsTxtService {
 
     private long parseDelayMs(String value) {
         try {
-            return (long) (Double.parseDouble(value) * 1000L);
+            double seconds = Double.parseDouble(value);
+            return Double.isFinite(seconds) && seconds >= 0
+                    ? (long) Math.ceil(seconds * 1000)
+                    : -1;
         } catch (NumberFormatException e) {
             return -1;
         }
