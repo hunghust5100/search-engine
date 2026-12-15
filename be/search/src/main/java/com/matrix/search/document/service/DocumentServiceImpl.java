@@ -8,6 +8,7 @@ import com.matrix.search.document.repository.WebDocumentRepository;
 import com.matrix.search.document.util.HashUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -19,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Implementation of {@link DocumentService}.
@@ -30,12 +32,16 @@ import java.util.Optional;
 @Slf4j
 public class DocumentServiceImpl implements DocumentService {
 
+    private static final Set<String> LOADING_TEXT = Set.of(
+            "loading", "loading...", "loading…",
+            "đang tải ứng dụng", "đang tải ứng dụng...", "đang tải ứng dụng…");
+
     private final WebDocumentRepository repository;
     private final HtmlCleaner htmlCleaner;
 
     @Override
     @Transactional
-    public WebDocument saveOrUpdateFromCrawl(RawCrawledPage rawPage) {
+    public @Nullable WebDocument saveOrUpdateFromCrawl(RawCrawledPage rawPage) {
         if (rawPage == null) {
             throw new IllegalArgumentException("RawCrawledPage must not be null");
         }
@@ -46,6 +52,9 @@ public class DocumentServiceImpl implements DocumentService {
 
         // 1. Clean HTML and extract metadata
         CleanedDocumentData cleaned = htmlCleaner.clean(rawPage.getRawHtml(), url);
+        if (!hasSearchableContent(cleaned)) {
+            return null;
+        }
 
         // 2. Hash clean content using SHA-256 for duplicate detection
         String contentHash = HashUtils.sha256Hex(cleaned.cleanContent());
@@ -97,6 +106,15 @@ public class DocumentServiceImpl implements DocumentService {
         }
 
         return repository.save(document);
+    }
+
+    private boolean hasSearchableContent(CleanedDocumentData cleaned) {
+        String text = cleaned.cleanContent().strip().toLowerCase(Locale.ROOT);
+        if (text.isEmpty() || LOADING_TEXT.contains(text)) {
+            return false;
+        }
+        return !(cleaned.title().equalsIgnoreCase("Account Suspended")
+                && text.startsWith("account suspended please contact your hosting provider"));
     }
 
     @Override
