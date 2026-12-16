@@ -18,6 +18,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,6 +26,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DocumentServiceImplTest {
@@ -46,6 +48,25 @@ class DocumentServiceImplTest {
 
         RawCrawledPage emptyUrl = RawCrawledPage.builder().url("  ").rawHtml("<html></html>").build();
         assertThrows(IllegalArgumentException.class, () -> documentService.saveOrUpdateFromCrawl(emptyUrl));
+    }
+
+    @Test
+    void skipsUnsearchablePagesBeforeWritingToTheDatabase() {
+        String url = "https://hust.edu.vn/portal";
+        String html = "<html></html>";
+        RawCrawledPage rawPage = RawCrawledPage.builder().url(url).rawHtml(html).build();
+        when(htmlCleaner.clean(html, url)).thenReturn(
+                new CleanedDocumentData("Portal", "", ""),
+                new CleanedDocumentData("Portal", "", "Loading..."),
+                new CleanedDocumentData("BKOffice", "", "Đang tải ứng dụng..."),
+                new CleanedDocumentData("Account Suspended", "",
+                        "Account Suspended Please contact your hosting provider."));
+
+        assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
+        assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
+        assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
+        assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
+        verifyNoInteractions(repository);
     }
 
     @Test

@@ -25,6 +25,11 @@ public class CrawlStatusResponse {
 
     private long pagesCrawled;
     private long pagesFailed;
+    private long pageFetchAttempts;
+    private long pageRequestsBackedOff;
+    private long pagesStored;
+    private long pagesSkippedContent;
+    private long pagesFailedPersistence;
     private long urlsDiscovered;
     private long urlsQueued;
     private long urlsSkippedRobots;

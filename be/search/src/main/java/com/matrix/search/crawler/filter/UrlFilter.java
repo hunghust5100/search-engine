@@ -16,8 +16,8 @@ import java.util.Set;
  *
  * <p>A URL is accepted only when it is {@code http(s)}, its host is the allowed domain
  * itself or one of its subdomains, and its path does not point to a non-HTML resource.
- * Accepted URLs are canonicalized (lowercase scheme/host, no fragment, no default port,
- * no trailing slash, tracking parameters stripped) so that equivalent URLs deduplicate
+ * Accepted URLs are canonicalized (lowercase scheme/host, no fragment or default port,
+ * tracking parameters stripped) so that equivalent URLs deduplicate
  * to a single frontier entry.</p>
  */
 @Component
@@ -57,9 +57,14 @@ public class UrlFilter {
         }
         try {
             String trimmed = rawUrl.trim();
-            URI resolved = baseUrl != null && !baseUrl.isBlank()
-                    ? URI.create(baseUrl.trim()).resolve(trimmed)
-                    : URI.create(trimmed);
+            URI resolved = URI.create(trimmed);
+            if (baseUrl != null && !baseUrl.isBlank()) {
+                URI base = URI.create(baseUrl.trim());
+                // URI.resolve treats a query-only reference as a sibling rather than keeping the path.
+                resolved = trimmed.startsWith("?")
+                        ? URI.create(base.getScheme() + "://" + base.getRawAuthority() + base.getRawPath() + trimmed)
+                        : base.resolve(resolved);
+            }
             return canonicalize(resolved);
         } catch (IllegalArgumentException e) {
             return Optional.empty();
@@ -102,20 +107,18 @@ public class UrlFilter {
         }
 
         String host = uri.getHost();
-        if (host == null || !isAllowedHost(host)) {
+        if (host == null || !isAllowedHost(host) || uri.getRawUserInfo() != null) {
             return Optional.empty();
         }
 
         // Only default ports are crawled so port variants cannot duplicate content.
-        if (uri.getPort() != -1 && uri.getPort() != 80 && uri.getPort() != 443) {
+        int defaultPort = scheme.equals("http") ? 80 : 443;
+        if (uri.getPort() != -1 && uri.getPort() != defaultPort) {
             return Optional.empty();
         }
 
-        String path = uri.getPath() == null || uri.getPath().isEmpty() ? "/" : uri.getPath();
-        if (path.length() > 1 && path.endsWith("/")) {
-            path = path.substring(0, path.length() - 1);
-        }
-        if (hasBlockedExtension(path)) {
+        String path = uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+        if (hasBlockedExtension(uri.getPath())) {
             return Optional.empty();
         }
 
@@ -125,7 +128,7 @@ public class UrlFilter {
         if (query != null) {
             canonical = canonical + "?" + query;
         }
-        return Optional.of(canonical);
+        return Optional.of(URI.create(canonical).toASCIIString());
     }
 
     private boolean hasBlockedExtension(String path) {

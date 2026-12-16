@@ -49,11 +49,13 @@ mvn spring-boot:run
 
 The crawler collects HTML pages from `hust.edu.vn` and its subdomains (`*.hust.edu.vn`) with a configurable pool of parallel worker threads.
 
-**URL filtering** — only `http(s)` URLs whose host is the allowed domain or one of its subdomains enter the crawl frontier. URLs are canonicalized (lowercase scheme/host, no fragment, no default port, no trailing slash, tracking parameters stripped) so equivalent URLs deduplicate to a single entry. Non-HTML resources (PDF, images, archives, videos, executables) are skipped.
+**URL filtering** — only `http(s)` URLs on the allowed domain or its subdomains enter the crawl frontier. The crawler preserves escaped path characters and trailing slashes, lowercases the scheme and host, and removes fragments, default ports, and known tracking parameters. Non-HTML assets such as PDFs, images, and archives are skipped. Each page redirect is checked and queued at the source page's depth, subject to the same domain and robots rules and fetch budget.
 
-**robots.txt** — `robots.txt` is fetched and parsed per origin and cached. `Allow`/`Disallow` rules use longest-prefix matching (an `Allow` of equal length wins), `Crawl-delay` is honored, and a missing or unreachable `robots.txt` permits crawling. An HTTP 401/403 response disallows the whole origin.
+**robots.txt** — the crawler caches rules per origin for each run. The longest matching rule wins, with support for `*` and `$` and priority for an `Allow` rule of equal length. A missing file permits crawling. Access denials, rate limits, server errors, and network errors block crawling for that origin. Redirects for robots files are limited to the allowed domain and its subdomains.
 
-**Politeness** — every host is fetched at most once per `delay-ms` window (or the robots `Crawl-delay`, whichever is larger), serialized across all worker threads.
+**Scheduling** — workers rotate among hosts that are ready to fetch and take URLs in discovery order within each host. Each host has at most one fetch in flight and waits at least `delay-ms` (or the longer robots `Crawl-delay`) between page requests.
+
+**Rate limits** — an HTTP 429 or a 503 with `Retry-After` pauses page requests to that host. The crawler retries the affected URL once, subject to the remaining page-fetch budget. For a 429 without a usable `Retry-After` value the pause is one minute.
 
 ### Crawler REST API
 
@@ -74,7 +76,7 @@ Example request body for `POST /api/crawler/start` (every field is optional and 
 }
 ```
 
-The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COMPLETED`, `STOPPED`, `FAILED`) along with counters (`pagesCrawled`, `pagesFailed`, `urlsDiscovered`, `urlsQueued`, `urlsSkippedRobots`) and the effective run parameters.
+The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COMPLETED`, `STOPPED`, `FAILED`) and the effective run parameters. `pageFetchAttempts` counts budget slots claimed, including redirects and retries, and `pageRequestsBackedOff` counts rate-limited responses. `pagesCrawled` counts parsed HTML, `pagesFailed` counts rejected or failed fetches, and `pagesStored` counts successful saves or updates. `pagesSkippedContent` and `pagesFailedPersistence` track why fetched pages did not reach storage. Frontier counters include `urlsDiscovered`, `urlsQueued`, and `urlsSkippedRobots`.
 
 ### Crawler configuration
 
@@ -90,7 +92,7 @@ The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COM
 | `timeout-ms`                 | `10000`                | HTTP fetch timeout                                   |
 | `user-agent`                 | `HustSearchBot/1.0`    | User agent sent with every request                   |
 
-Crawled pages are handed to the document module via `DocumentService.saveOrUpdateFromCrawl(RawCrawledPage)` as soon as an implementation is registered.
+Crawled pages are handed to the document module via `DocumentService.saveOrUpdateFromCrawl(RawCrawledPage)`. Pages without usable text, including recognized loading and hosting-suspension screens, are skipped for storage. The crawler can still discover links on those pages.
 
 ## Document module
 
