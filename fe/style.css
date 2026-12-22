@@ -440,6 +440,7 @@ body {
 
 .btn-group {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 4px;
 }
@@ -470,8 +471,108 @@ body {
     font-weight: 700;
 }
 
+.index-panel {
+    margin-top: 16px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+}
+
+.index-summary, .index-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+
+.index-summary {
+    justify-content: space-between;
+}
+
+.index-panel progress {
+    width: 100%;
+    height: 7px;
+    accent-color: var(--hust-red);
+    margin: 9px 0 12px;
+}
+
+.index-notice {
+    margin: 10px 0;
+    font-size: 13px;
+    color: var(--text);
+}
+
 .crawl-message {
     margin-top: 10px;
     font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.crawler-host-inventory {
+    margin-top: 10px;
+}
+
+.crawler-host-settings,
+.crawler-host-inventory {
+    font-size: 0.82rem;
+    min-width: 0;
+}
+
+.crawler-host-settings summary,
+.crawler-host-inventory summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.crawler-host-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.crawler-host-fields > div {
+    flex: 1 1 210px;
+    min-width: 0;
+}
+
+.crawler-host-fields label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.crawler-host-fields input[type="checkbox"] {
+    width: auto;
+}
+
+.crawler-host-hint {
+    margin-top: 6px;
+    color: var(--text-muted);
+}
+
+.crawler-host-hint:empty,
+.domain-list:empty {
+    display: none;
+}
+
+.domain-list {
+    list-style: none;
+    margin-top: 6px;
+    max-height: 12rem;
+    overflow: auto;
+    padding: 0;
+}
+
+.domain-list li {
+    display: grid;
+    gap: 2px;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 0;
+    overflow-wrap: anywhere;
+}
+
+.domain-list time {
+    font-size: 0.75rem;
     color: var(--text-muted);
 }

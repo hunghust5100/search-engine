@@ -65,6 +65,7 @@
                 </div>
             </form>
 
+            <p id="indexNotice" class="index-notice" role="status" hidden></p>
             <div id="searchMeta" class="search-meta hidden"></div>
             <div id="errorBox" class="alert alert-error hidden"></div>
 
@@ -93,7 +94,7 @@
                 <div class="crawler-controls">
                     <div class="form-group">
                         <label for="seedUrlInput">Seed URL</label>
-                        <input type="text" id="seedUrlInput" value="https://hust.edu.vn">
+                        <input type="text" id="seedUrlInput" placeholder="https://hust.edu.vn">
                     </div>
                     <div class="form-row-2">
                         <div class="form-group">
@@ -105,8 +106,25 @@
                             <input type="number" id="maxDepthInput" value="2" min="0" max="10">
                         </div>
                     </div>
+                    <details class="crawler-host-settings">
+                        <summary>Phạm vi tên miền</summary>
+                        <div class="crawler-host-fields">
+                            <div class="form-group">
+                                <label><input type="checkbox" id="overrideAllowedHosts"> Đặt danh sách cho phép</label>
+                                <input type="text" id="allowedHostsInput" aria-label="Danh sách host được phép"
+                                       placeholder="Ví dụ: hust.edu.vn, soict.hust.edu.vn" disabled>
+                            </div>
+                            <div class="form-group">
+                                <label><input type="checkbox" id="overrideBlockedHosts"> Đặt danh sách chặn</label>
+                                <input type="text" id="blockedHostsInput" aria-label="Danh sách host bị chặn"
+                                       placeholder="Ví dụ: sso.hust.edu.vn" disabled>
+                            </div>
+                        </div>
+                        <p class="crawler-host-hint">Nhập tên miền đầy đủ, phân cách bằng dấu phẩy. Để trống mục đã bật để xoá danh sách mặc định.</p>
+                    </details>
                     <div class="btn-group">
                         <button type="button" class="btn btn-primary" id="startCrawlBtn">Start Crawl</button>
+                        <button type="button" class="btn btn-outline" id="resumeCrawlBtn" disabled>Tiếp tục</button>
                         <button type="button" class="btn btn-danger" id="stopCrawlBtn">Stop</button>
                         <button type="button" class="btn btn-outline" id="refreshCrawlBtn">Làm mới</button>
                     </div>
@@ -130,7 +148,23 @@
                         <dd id="statQueued">0</dd>
                     </div>
                 </dl>
-                <p id="crawlMessage" class="crawl-message"></p>
+                <p id="crawlMessage" class="crawl-message" role="status"></p>
+                <section class="index-panel" aria-label="Chỉ mục tìm kiếm">
+                    <div class="index-summary">
+                        <strong>Chỉ mục tìm kiếm</strong>
+                        <span id="indexSummary" role="status">Đang kiểm tra…</span>
+                    </div>
+                    <progress id="indexProgress" aria-label="Tài liệu đã lập chỉ mục" max="1" value="0"></progress>
+                    <div class="index-actions">
+                        <button class="btn btn-outline" type="button" id="indexPendingBtn" disabled>Lập chỉ mục ngay</button>
+                        <button class="btn btn-outline" type="button" id="indexRebuildBtn" disabled>Tạo lại toàn bộ</button>
+                    </div>
+                </section>
+                <details class="crawler-host-inventory" id="domainInventory">
+                    <summary>Tên miền đã phát hiện</summary>
+                    <p class="crawler-host-hint" id="domainInventoryMessage" role="status"></p>
+                    <ul class="domain-list" id="domainList"></ul>
+                </details>
             </div>
         </aside>
     </main>
@@ -295,6 +329,70 @@
         const statDiscovered = document.getElementById('statDiscovered');
         const statQueued = document.getElementById('statQueued');
         const crawlMessage = document.getElementById('crawlMessage');
+        const resumeCrawlBtn = document.getElementById('resumeCrawlBtn');
+        const domainInventory = document.getElementById('domainInventory');
+        const domainInventoryMessage = document.getElementById('domainInventoryMessage');
+        const domainList = document.getElementById('domainList');
+        const overrideAllowedHosts = document.getElementById('overrideAllowedHosts');
+        const overrideBlockedHosts = document.getElementById('overrideBlockedHosts');
+        const allowedHostsInput = document.getElementById('allowedHostsInput');
+        const blockedHostsInput = document.getElementById('blockedHostsInput');
+
+        overrideAllowedHosts.addEventListener('change', () => {
+            allowedHostsInput.disabled = !overrideAllowedHosts.checked;
+        });
+        overrideBlockedHosts.addEventListener('change', () => {
+            blockedHostsInput.disabled = !overrideBlockedHosts.checked;
+        });
+
+        function readHosts(control, input) {
+            return control.checked ? input.value.split(',').map(host => host.trim()).filter(Boolean) : undefined;
+        }
+
+        const availabilityLabels = {
+            UNKNOWN: 'Chưa kiểm tra',
+            AVAILABLE: 'Có phản hồi',
+            HTTP_ERROR: 'Lỗi HTTP',
+            UNREACHABLE: 'Lỗi kết nối',
+            RATE_LIMITED: 'Giới hạn truy cập'
+        };
+        const suitabilityLabels = {
+            UNKNOWN: 'Chưa đủ mẫu',
+            SUITABLE: 'Phù hợp',
+            UNSUITABLE: 'Ít nội dung hữu ích'
+        };
+
+        async function fetchDomainInventory() {
+            try {
+                const response = await fetch(`${getBaseUrl()}/api/crawler/domains`);
+                if (!response.ok) throw new Error();
+                const domains = await response.json();
+                const rows = domains.map(domain => {
+                    const row = document.createElement('li');
+                    const name = document.createElement('strong');
+                    const result = document.createElement('span');
+                    const counts = domain.qualitySampleCount
+                        ? ` (${domain.usefulSampleCount}/${domain.qualitySampleCount} trang hữu ích)` : '';
+                    name.textContent = domain.host;
+                    result.textContent = `${availabilityLabels[domain.availability]} · ${suitabilityLabels[domain.suitability]}${counts}`;
+                    row.append(name, result);
+                    const when = domain.lastCheckedAt || domain.lastStoredDocumentAt;
+                    if (when) {
+                        const time = document.createElement('time');
+                        time.dateTime = when;
+                        const label = domain.lastCheckedAt ? 'Kiểm tra' : 'Đã lưu trang';
+                        time.textContent = `${label} ${new Date(when).toLocaleString('vi-VN')}`;
+                        row.append(time);
+                    }
+                    return row;
+                });
+                domainList.replaceChildren(...rows);
+                domainInventoryMessage.textContent = domains.length ? '' : 'Chưa phát hiện tên miền nào.';
+            } catch (_) {
+                domainList.replaceChildren();
+                domainInventoryMessage.textContent = 'Không tải được danh sách tên miền.';
+            }
+        }
 
         async function fetchCrawlerStatus() {
             try {
@@ -304,6 +402,7 @@
                 updateCrawlerUi(s);
             } catch (_) {
                 crawlStateBadge.textContent = 'OFFLINE';
+                resumeCrawlBtn.disabled = true;
                 crawlStateBadge.className = 'badge badge-failed';
             }
         }
@@ -316,13 +415,15 @@
             statFailed.textContent = s.pagesFailed ?? 0;
             statDiscovered.textContent = s.urlsDiscovered ?? 0;
             statQueued.textContent = s.urlsQueued ?? 0;
+            resumeCrawlBtn.disabled = !s.resumable;
             crawlMessage.textContent = s.message || '';
         }
 
         document.getElementById('startCrawlBtn').addEventListener('click', async () => {
             const seed = document.getElementById('seedUrlInput').value.trim();
             const maxPages = parseInt(document.getElementById('maxPagesInput').value, 10) || 50;
-            const maxDepth = parseInt(document.getElementById('maxDepthInput').value, 10) || 2;
+            const depth = parseInt(document.getElementById('maxDepthInput').value, 10);
+            const maxDepth = Number.isNaN(depth) ? 2 : depth;
 
             try {
                 const res = await fetch(`${getBaseUrl()}/api/crawler/start`, {
@@ -330,12 +431,18 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         seedUrls: seed ? [seed] : undefined,
+                        allowedHosts: readHosts(overrideAllowedHosts, allowedHostsInput),
+                        blockedHosts: readHosts(overrideBlockedHosts, blockedHostsInput),
                         maxPages,
                         maxDepth
                     })
                 });
                 const data = await res.json();
-                updateCrawlerUi(data);
+                if (res.ok || data.state) {
+                    updateCrawlerUi(data);
+                } else {
+                    crawlMessage.textContent = data.message || 'Không thể bắt đầu crawl.';
+                }
             } catch (err) {
                 crawlMessage.textContent = `Lỗi start crawler: ${err.message}`;
             }
@@ -355,7 +462,81 @@
             }
         });
 
-        document.getElementById('refreshCrawlBtn').addEventListener('click', fetchCrawlerStatus);
+        resumeCrawlBtn.addEventListener('click', async () => {
+            try {
+                const res = await fetch(`${getBaseUrl()}/api/crawler/resume`, { method: 'POST' });
+                const data = await res.json();
+                if (res.ok) {
+                    updateCrawlerUi(data);
+                } else {
+                    crawlMessage.textContent = data.message || 'Không có tiến trình crawl để tiếp tục.';
+                }
+            } catch (err) {
+                crawlMessage.textContent = `Không thể tiếp tục crawl: ${err.message}`;
+            }
+        });
+
+        domainInventory.addEventListener('toggle', () => {
+            if (domainInventory.open) fetchDomainInventory();
+        });
+
+        const indexSummary = document.getElementById('indexSummary');
+        const indexNotice = document.getElementById('indexNotice');
+        const indexProgress = document.getElementById('indexProgress');
+        const indexPendingBtn = document.getElementById('indexPendingBtn');
+        const indexRebuildBtn = document.getElementById('indexRebuildBtn');
+        let indexRequest = 0;
+
+        function renderIndex(s) {
+            const rebuilding = s.state === 'REBUILDING';
+            const busy = rebuilding || s.state === 'INDEXING';
+            const failed = s.state === 'FAILED';
+            const count = `${s.indexedDocuments}/${s.totalDocuments} tài liệu`;
+            const label = failed ? 'Lỗi lập chỉ mục' : rebuilding ? 'Đang tạo lại'
+                : busy ? 'Đang cập nhật' : s.unindexedDocuments ? 'Chờ cập nhật' : 'Đã cập nhật';
+            indexSummary.textContent = `${label} · ${count}`;
+            indexProgress.hidden = false;
+            indexProgress.max = Math.max(1, s.totalDocuments);
+            if (rebuilding) indexProgress.removeAttribute('value');
+            else indexProgress.value = s.indexedDocuments;
+            indexPendingBtn.disabled = busy || !s.unindexedDocuments;
+            indexRebuildBtn.disabled = busy;
+            indexNotice.hidden = !failed && !busy && !s.unindexedDocuments;
+            indexNotice.textContent = failed ? 'Không thể cập nhật chỉ mục. Kết quả có thể chưa đầy đủ.'
+                : rebuilding ? 'Đang tạo lại chỉ mục. Bạn vẫn có thể tìm trên bản hiện có.'
+                : `${count} đã có trong chỉ mục. Tìm lại sau khi cập nhật để xem thêm kết quả.`;
+        }
+
+        async function updateIndex(action = 'status') {
+            const id = ++indexRequest;
+            const submit = action !== 'status';
+            if (submit) indexPendingBtn.disabled = indexRebuildBtn.disabled = true;
+            try {
+                const res = await fetch(`${getBaseUrl()}/api/index/${action}`, { method: submit ? 'POST' : 'GET' });
+                if (!res.ok && res.status !== 409) throw new Error();
+                const status = await res.json();
+                if (id === indexRequest) renderIndex(status);
+            } catch {
+                if (id !== indexRequest) return;
+                indexSummary.textContent = submit ? 'Không thể gửi yêu cầu.' : 'Không đọc được trạng thái.';
+                indexProgress.hidden = indexNotice.hidden = true;
+                indexPendingBtn.disabled = indexRebuildBtn.disabled = true;
+            }
+        }
+
+        indexPendingBtn.addEventListener('click', () => updateIndex('pending'));
+        indexRebuildBtn.addEventListener('click', () => {
+            if (window.confirm('Tạo lại toàn bộ chỉ mục từ các tài liệu đã lưu?')) updateIndex('rebuild');
+        });
+        apiBaseInput.addEventListener('change', () => updateIndex());
+        updateIndex();
+        setInterval(updateIndex, 4000);
+
+        document.getElementById('refreshCrawlBtn').addEventListener('click', () => {
+            updateIndex();
+            fetchCrawlerStatus();
+            if (domainInventory.open) fetchDomainInventory();
+        });
 
         fetchCrawlerStatus();
         setInterval(fetchCrawlerStatus, 4000);
