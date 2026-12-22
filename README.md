@@ -8,7 +8,7 @@ Hệ thống tìm kiếm toàn văn (Full-text Search Engine) thu thập dữ li
 - **Apache Lucene 10.6.0** (`lucene-core`, `lucene-analysis-common`, `lucene-queryparser`, `lucene-highlighter`)
 - **VnCoreNLP 1.2** (tách từ tiếng Việt `wseg`)
 - **Jsoup 1.24.1** (crawl & parse HTML)
-- **H2 Database** + **Spring Data JPA** (lưu metadata & nội dung tài liệu)
+- **SQLite** + **Spring Data JPA** và **Spring JDBC** (tài liệu, tiến trình thu thập và thống kê tên miền)
 - **SpringDoc OpenAPI** (Swagger UI)
 
 ## Cấu trúc thư mục
@@ -17,7 +17,7 @@ Hệ thống tìm kiếm toàn văn (Full-text Search Engine) thu thập dữ li
 SearchEngine/
 ├── be/
 │   ├── data/                   # Dữ liệu runtime (được ignore bởi git)
-│   │   ├── db/                 # File H2 database
+│   │   ├── db/                 # Cơ sở dữ liệu SQLite
 │   │   ├── lucene-index/       # Thư mục lưu inverted index của Lucene
 │   │   └── raw-docs/           # Snapshot tài liệu thô (nếu cần)
 │   ├── models/
@@ -43,7 +43,30 @@ mvn spring-boot:run
 ```
 
 - **Swagger UI**: `http://localhost:8080/swagger-ui.html`
-- **H2 Console**: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:file:../data/db/hust_search`, user: `sa`, password để trống)
+- **SQLite** lưu dữ liệu tại `be/data/db/hust_search.sqlite` khi khởi động từ `be/search`.
+
+### Chuyển dữ liệu từ H2 và sao lưu SQLite
+
+Chạy các lệnh PowerShell sau từ `be/search` với JDK 25. Nếu đang dùng H2, dừng ứng dụng cũ và chạy lệnh chuyển dữ liệu trước lần thu thập đầu tiên bằng SQLite. Với dự án mới, Spring Boot tự tạo cơ sở dữ liệu khi khởi động.
+
+```powershell
+.\mvnw.cmd -Ph2-migration '-Dexec.mainClass=com.matrix.search.storage.DatabaseTool' '-Dexec.args=migrate-h2 ../data/db/hust_search.mv.db ../data/db/hust_search.sqlite' compile exec:java
+```
+
+Công cụ mở nguồn H2 ở chế độ chỉ đọc, chuyển tài liệu và kiểm tra từng trường. Nếu đích đã có tài liệu, công cụ đối chiếu chúng với nguồn và dừng khi phát hiện khác biệt. Các tài liệu cũ cung cấp lịch sử tên miền. Chỉ các lượt thu thập chạy trên phiên bản SQLite mới có dữ liệu để tiếp tục sau khi dừng.
+
+Để sao lưu hoặc xuất dữ liệu, chọn tên tệp mới cho mỗi lần chạy. Ví dụ sau tạo bản sao SQLite rồi xuất CSV từ chính bản sao đó.
+
+```powershell
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backup = "../data/db/backup-$stamp.sqlite"
+$csv = "../data/db/documents-$stamp.csv"
+.\mvnw.cmd '-Dexec.mainClass=com.matrix.search.storage.DatabaseTool' "-Dexec.args=backup ../data/db/hust_search.sqlite $backup" compile exec:java
+.\mvnw.cmd '-Dexec.mainClass=com.matrix.search.storage.DatabaseTool' "-Dexec.args=export-documents $backup $csv" compile exec:java
+```
+
+- Bản sao SQLite chứa tài liệu, lịch sử tên miền và tiến trình thu thập đã lưu. Để kiểm tra hoặc khôi phục, dừng ứng dụng, sao chép bản sao sang một đường dẫn mới và đặt `$env:SPRING_DATASOURCE_URL = 'jdbc:sqlite:../data/db/restored.sqlite'` trước khi khởi động. Tệp chỉ mục Lucene nằm riêng tại `be/data/lucene-index`. Dùng chỉ mục tương ứng với bản sao hoặc tạo lại chỉ mục từ dữ liệu đã khôi phục.
+- CSV chứa toàn bộ cột của bảng `web_documents`, gồm cả nội dung đã làm sạch. Tệp dùng UTF-8 có BOM và thêm dấu nháy đơn trước giá trị có thể bị bảng tính hiểu là công thức.
 
 ## Crawler module
 
@@ -63,7 +86,9 @@ The crawler collects HTML pages from `hust.edu.vn` and its subdomains (`*.hust.e
 |--------|----------------------|--------------------------------------------------------------------|
 | `POST` | `/api/crawler/start` | Start a new asynchronous crawl (optional JSON body, see below)      |
 | `POST` | `/api/crawler/stop`  | Stop the currently running crawl (graceful, returns 409 if idle)   |
+| `POST` | `/api/crawler/resume` | Resume the latest interrupted crawl with its saved settings and remaining budget |
 | `GET`  | `/api/crawler/status`| Live snapshot of the running crawl, or of the most recent run       |
+| `GET`  | `/api/crawler/domains` | List discovered hosts, availability and suitability observations |
 
 Example request body for `POST /api/crawler/start` (every field is optional and falls back to `app.search.crawler` configuration):
 
@@ -72,11 +97,40 @@ Example request body for `POST /api/crawler/start` (every field is optional and 
   "seedUrls": ["https://hust.edu.vn"],
   "maxPages": 500,
   "maxDepth": 4,
-  "threads": 8
+  "threads": 8,
+  "allowedHosts": ["hust.edu.vn", "library.hust.edu.vn"],
+  "blockedHosts": []
 }
 ```
 
 The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COMPLETED`, `STOPPED`, `FAILED`) and the effective run parameters. `pageFetchAttempts` counts budget slots claimed, including redirects and retries, and `pageRequestsBackedOff` counts rate-limited responses. `pagesCrawled` counts parsed HTML, `pagesFailed` counts rejected or failed fetches, and `pagesStored` counts successful saves or updates. `pagesSkippedContent` and `pagesFailedPersistence` track why fetched pages did not reach storage. Frontier counters include `urlsDiscovered`, `urlsQueued`, and `urlsSkippedRobots`.
+
+### Stopping and resuming
+
+The crawler saves the run ID, effective settings, queue, visited URLs, counters, and host cooldowns in SQLite. After a stop or backend restart, check `resumable` on the latest run. Resume keeps the same `runId`. Starting a fresh crawl creates a new run with a new budget and replaces the previous resume point. The crawler can fetch an interrupted request again, and saves documents by canonical URL.
+
+Choose **Tiếp tục** in the crawler panel to resume. Only one backend can own a database at a time. The adjacent `.crawler.lock` file can remain after the process exits. Its operating system lock is released automatically.
+
+In PowerShell, with the backend running, use the following commands individually.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/crawler'
+Invoke-RestMethod -Method Post -Uri "$api/start" -ContentType 'application/json' -Body '{}'
+Invoke-RestMethod -Method Post -Uri "$api/stop"
+Invoke-RestMethod -Uri "$api/status"
+Invoke-RestMethod -Method Post -Uri "$api/resume"
+Invoke-RestMethod -Uri "$api/domains"
+```
+
+### Domain selection
+
+Discovery follows in-scope links and redirects from the seeds. Use exact hostnames in `allowedHosts` and `blockedHosts`. Include `hust.edu.vn` explicitly when using the root as a seed with a nonempty allowlist. The blocklist takes precedence. Omit a field to inherit the server setting or supply `[]` to clear that list for the run.
+
+If you omit `seedUrls` and the selected hosts exclude all configured seeds, the crawler starts at the HTTPS root of each permitted host in `allowedHosts`. To start at a specific page, include its URL in `seedUrls`. A request with no eligible seed returns HTTP 400.
+
+`GET /api/crawler/domains` reports the latest observed availability, HTTP status, successful fetch time, outcome counts and suitability assessment per host. Hosts known only through earlier documents start with unknown availability. These observations come from the crawl itself. Check the timestamps to see how recent they are.
+
+The crawler evaluates the fraction of assessed HTML pages that yielded searchable content. By default it starts checking after five samples from a host. Below 20% it skips further pages on that host for the rest of the run. Resuming keeps the samples, and a new run evaluates the host afresh. Redirects, robots denials, rate limits and network errors do not contribute to the quality ratio.
 
 ### Crawler configuration
 
@@ -84,6 +138,10 @@ The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COM
 |------------------------------|------------------------|------------------------------------------------------|
 | `seed-urls`                  | `https://hust.edu.vn`  | Entry points for a crawl                             |
 | `allowed-domain-suffix`      | `hust.edu.vn`          | Only this domain and its subdomains are crawled      |
+| `allowed-hosts`              | `[]`                   | Restrict the crawl to these exact hosts when populated |
+| `blocked-hosts`              | `[]`                   | Skip these exact hosts |
+| `minimum-quality-samples`    | `5`                    | Number of content samples before evaluating a host |
+| `minimum-useful-ratio`       | `0.20`                 | Minimum fraction of samples yielding searchable documents |
 | `max-pages`                  | `500`                  | Page budget per run                                  |
 | `max-depth`                  | `4`                    | Maximum link-follow depth (0 = seed pages only)     |
 | `threads`                    | `8`                    | Worker threads per run                              |
@@ -94,9 +152,32 @@ The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COM
 
 Crawled pages are handed to the document module via `DocumentService.saveOrUpdateFromCrawl(RawCrawledPage)`. Pages without usable text, including recognized loading and hosting-suspension screens, are skipped for storage. The crawler can still discover links on those pages.
 
+## Tìm kiếm trong khi thu thập dữ liệu
+
+Khi ứng dụng khởi động, hệ thống kiểm tra các tài liệu đang chờ lập chỉ mục. Sau đó, cứ 10 giây hệ thống kiểm tra lại. Khi crawler hoàn tất, dừng hoặc gặp lỗi, hệ thống yêu cầu thêm một lượt cập nhật ngay. Lượt này chạy nền nên trạng thái `COMPLETED` của crawler có thể xuất hiện trước khi tất cả tài liệu sẵn sàng để tìm kiếm.
+
+Lucene lưu từng lô 25 tài liệu. Bạn có thể tìm kiếm ngay sau khi lô đầu tiên được lưu. Để xem kết quả mới, hãy tìm lại. Mở **Crawler → Chỉ mục tìm kiếm** để xem tiến độ, cập nhật ngay hoặc tạo lại toàn bộ chỉ mục. Có thể chỉnh `app.search.indexer.interval-ms` và `app.search.indexer.batch-size` trong `application.yaml`.
+
+| Phương thức | API | Chức năng |
+|---|---|---|
+| GET | `/api/index/status` | Trạng thái, tổng số tài liệu, số đã lập chỉ mục, số đang chờ và lần hoàn tất gần nhất |
+| POST | `/api/index/pending` | Lập chỉ mục cho tài liệu mới hoặc có nội dung thay đổi |
+| POST | `/api/index/rebuild` | Tạo lại chỉ mục từ toàn bộ tài liệu trong SQLite |
+
+Hai lệnh POST trả về HTTP 202 khi được tiếp nhận hoặc 409 nếu đang có tác vụ khác. Trong lúc tạo lại chỉ mục, người dùng vẫn có thể tìm trên bản đã lưu gần nhất. Khi khôi phục cơ sở dữ liệu vào thư mục Lucene trống, hệ thống sẽ tự lập chỉ mục lại. Nếu thư mục đã có chỉ mục của một cơ sở dữ liệu khác, hãy dùng `/api/index/rebuild`.
+
+```powershell
+$index = 'http://127.0.0.1:8080/api/index'
+Invoke-RestMethod "$index/status"
+# Cập nhật ngay các tài liệu đang chờ
+Invoke-RestMethod -Method Post "$index/pending"
+# Chỉ khi cần tạo lại toàn bộ chỉ mục
+Invoke-RestMethod -Method Post "$index/rebuild"
+```
+
 ## Document module
 
-Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu được từ crawler, trích xuất siêu dữ liệu (`title`, `description`), chuẩn hóa văn bản, băm SHA-256 để chống trùng lặp dữ liệu, và quản lý lưu trữ / cập nhật `WebDocument` trong cơ sở dữ liệu H2.
+Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu được từ crawler, trích xuất siêu dữ liệu (`title`, `description`), chuẩn hóa văn bản, băm SHA-256 để chống trùng lặp dữ liệu, và quản lý lưu trữ / cập nhật `WebDocument` trong cơ sở dữ liệu SQLite.
 
 ### Các thành phần chính
 
@@ -110,22 +191,22 @@ Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu đ
 2. **`HashUtils` (SHA-256 Deduplication)**:
    - Tính mã băm SHA-256 (64 ký tự hex) từ `cleanContent`.
    - **Chống trùng lặp theo URL**:
-     - Khi crawler gửi một URL đã có trong H2 DB: so sánh `contentHash` mới với `contentHash` đã lưu.
+     - Khi crawler gửi một URL đã có trong SQLite, hệ thống so sánh `contentHash` mới với `contentHash` đã lưu.
      - **Nếu hash trùng nhau**: Nội dung trang không đổi -> Chỉ cập nhật `crawledAt`, `updatedAt`, giữ nguyên trạng thái `indexed` (tránh việc Lucene phải index lại vô ích).
      - **Nếu hash khác nhau**: Nội dung trang đã được cập nhật -> Cập nhật `title`, `description`, `cleanContent`, `contentHash`, `crawledAt`, `updatedAt` và đặt `indexed = false` để Indexer quét và cập nhật lại vào Lucene index.
    - **Chống trùng lặp theo Content**:
      - Cung cấp phương thức `findFirstByContentHash(contentHash)` để phát hiện trùng lặp nội dung giữa các URL khác nhau.
 
-3. **`WebDocumentRepository` & `DocumentServiceImpl` (H2 DB & Spring Data JPA)**:
-   - Lưu trữ thực thể `WebDocument` vào H2 Database (`jdbc:h2:file:../data/db/hust_search`).
+3. **`WebDocumentRepository` & `DocumentServiceImpl` (SQLite & Spring Data JPA)**:
+   - Lưu trữ thực thể `WebDocument` vào SQLite (`jdbc:sqlite:../data/db/hust_search.sqlite`).
    - Hỗ trợ các thao tác CRUD, phân trang, đếm tài liệu đã/chưa index.
-   - Cung cấp phương thức tối ưu `markIndexed(List<Long> documentIds)` cập nhật hàng loạt trạng thái `indexed = true` khi Lucene hoàn tất đánh chỉ mục.
+   - Sau khi Lucene lưu thành công, `markIndexed` kiểm tra ID và thời điểm cập nhật của từng tài liệu. Nếu crawler đã lưu phiên bản mới hơn, tài liệu vẫn nằm trong hàng đợi.
 
 ### Document REST API
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET`  | `/api/documents` | Lấy danh sách WebDocument đã lưu trong H2 (phân trang: `page`, `size`) |
+| `GET`  | `/api/documents` | Lấy danh sách WebDocument đã lưu trong SQLite (phân trang: `page`, `size`) |
 | `GET`  | `/api/documents/{id}` | Lấy thông tin chi tiết một WebDocument theo ID |
 | `GET`  | `/api/documents/stats` | Thống kê số lượng tài liệu: tổng số, đã index, chưa index |
 | `POST` | `/api/documents/clean` | Thử nghiệm làm sạch HTML và xem mã băm SHA-256 trực tiếp (không lưu DB) |
@@ -134,7 +215,7 @@ Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu đ
 
 1. **Tài liệu Web (`crawler` → `document` → `indexer`)**:
    - `RawCrawledPage`: dữ liệu HTML thô crawler thu được.
-   - `WebDocument` & `DocumentService`: entity tài liệu đã làm sạch, chống trùng và giao diện lưu/đọc từ H2.
+   - `WebDocument` & `DocumentService`: entity tài liệu đã làm sạch, chống trùng và giao diện lưu/đọc từ SQLite.
 2. **Tiếng Việt & Trường Lucene (`nlp` → `indexer` & `search`)**:
    - `LuceneFields`: hằng số tên trường Lucene (`id`, `url`, `subdomain`, `title`, `description`, `content`, `crawledAt`).
    - `VietnameseNlpService` & `VietnameseAnalyzer`: bean Lucene Analyzer dùng chung khi đánh index và tìm kiếm.
