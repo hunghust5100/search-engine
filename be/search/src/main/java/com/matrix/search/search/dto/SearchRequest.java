@@ -1,13 +1,16 @@
 package com.matrix.search.search.dto;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /**
  * Query parameters for full-text search requests.
  */
 @Data
 @Builder
+@NoArgsConstructor(onConstructor_ = @JsonCreator)
 public class SearchRequest {
 
     private String q;
@@ -18,9 +21,6 @@ public class SearchRequest {
 
     @Builder.Default
     private int size = 10;
-
-    public SearchRequest() {
-    }
 
     public SearchRequest(String q, String subdomain, int page, int size) {
         this.q = q;

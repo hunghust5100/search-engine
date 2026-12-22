@@ -1,5 +1,6 @@
 package com.matrix.search.search.dto;
 
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 
@@ -11,9 +12,11 @@ import java.util.List;
  */
 @Data
 @Builder
+@AllArgsConstructor
 public class SearchResponse {
 
     private String query;
+    private String suggestedQuery;
     private String subdomain;
     private long totalHits;
     private int page;

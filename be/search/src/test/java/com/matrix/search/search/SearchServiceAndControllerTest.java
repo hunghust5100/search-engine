@@ -22,6 +22,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -201,6 +202,89 @@ class SearchServiceAndControllerTest {
         assertEquals("https://soict.hust.edu.vn/ai-accented", rankingCheck.getHits().get(0).getUrl());
         assertTrue(rankingCheck.getHits().get(0).getScore() > rankingCheck.getHits().get(1).getScore(),
                 "Accented match must outrank unaccented-only match");
+    }
+
+    @Test
+    void acceptsQueryOnlyJsonAndSerializesNullWhenNoSuggestionIsNeeded() {
+        indexSampleDocuments();
+        JsonMapper mapper = new JsonMapper();
+        SearchRequest request = mapper.readValue("""
+                {"q":"sihn"}
+                """, SearchRequest.class);
+        SearchResponse response = searchService.search(request);
+        assertEquals(0, response.getPage());
+        assertEquals(10, response.getSize());
+        assertEquals("sinh", mapper.valueToTree(response).get("suggestedQuery").asString());
+        request.setQ("sinh");
+        assertTrue(mapper.valueToTree(searchService.search(request)).get("suggestedQuery").isNull());
+    }
+
+    @Test
+    void suggestsSpellingWithoutChangingTheSearchOrItsFilters() {
+        indexSampleDocuments();
+        indexerService.indexDocument(createDoc(30L, "https://hust.edu.vn/hb", "hust.edu.vn",
+                "Học bổng sinh viên", "Thông tin học phí", "Sinh viên đăng ký học bổng."));
+        assertSuggestion("tuyển sihn đại học", "tuyển sinh đại học");
+        assertSuggestion("học bổng sinh viêen", "học bổng sinh viên");
+        assertSuggestion("đại học bách khoaa", "đại học bách khoa");
+        assertSuggestion("tuyen sinhh dai hoc", "tuyen sinh dai hoc");
+        assertSuggestion("học phí", null);
+        assertSuggestion("hoc phi", null);
+        assertSuggestion("sihn  viêen", "sinh  viên");
+        assertSuggestion("sihn  HUST IT3011 2026", "sinh  HUST IT3011 2026");
+
+        SearchResponse response = (SearchResponse) searchController.search("sihn", "ts.hust.edu.vn", 0, 5).getBody();
+        assertNotNull(response);
+        assertEquals("sinh", response.getSuggestedQuery());
+        assertEquals("sihn", response.getQuery());
+        assertEquals(0, response.getTotalHits());
+        assertEquals("ts.hust.edu.vn", response.getSubdomain());
+        assertTrue(searchService.search(new SearchRequest("sinh", "ts.hust.edu.vn", 0, 5)).getTotalHits() > 0);
+    }
+
+    @Test
+    void leavesProperNamesSyntaxAndUnknownDistantWordsAlone() {
+        indexSampleDocuments();
+        for (String query : List.of("SOICT", "HUST", "IT3011", "SIHN", "Sihn", "Sihn123", "2026",
+                "https://sihn.vn", "sihn.vn", "title:sihn", "\"sihn\"", "sihn AND hoc",
+                "sihn*", "sihn~1", "zzzzz", "sihn OR hoc", "+sihn", "a".repeat(257))) {
+            assertSuggestion(query, null);
+        }
+    }
+
+    @Test
+    void refreshesBothDictionariesOnCommitAndNeverCorrectsKnownWords() {
+        assertSuggestion("sihn", null);
+        indexSampleDocuments();
+        assertSuggestion("sihn", "sinh");
+        indexerService.indexDocument(createDoc(40L, "https://hust.edu.vn/a", "hust.edu.vn",
+                "sihn", "", ""));
+        assertSuggestion("sihn", null);
+        assertSuggestion("sihn đại học", null);
+        indexerService.indexDocument(createDoc(40L, "https://hust.edu.vn/a", "hust.edu.vn",
+                "sinh", "", ""));
+        assertSuggestion("sihn", "sinh");
+        assertSuggestion("sihn đại học", "sinh đại học");
+    }
+
+    @Test
+    void usesFrequencyToBreakTiesButRejectsAmbiguousOrDistantMatches() {
+        indexerService.indexDocument(createDoc(1L, "https://hust.edu.vn/a", "hust.edu.vn",
+                "matrix", "matric", "alphabet"));
+        assertSuggestion("matriz", null);
+        assertSuggestion("alphabxx", "alphabet");
+        assertSuggestion("alphaxxx", null);
+        indexerService.indexDocument(createDoc(2L, "https://hust.edu.vn/b", "hust.edu.vn",
+                "matrix", "matrix", "matrix matrix matrix"));
+        assertSuggestion("matriz", "matrix");
+    }
+
+    private void assertSuggestion(String query, String expected) {
+        SearchResponse result = (SearchResponse) searchController
+                .searchPost(new SearchRequest(query, null, 0, 10)).getBody();
+        assertNotNull(result);
+        assertEquals(query, result.getQuery());
+        assertEquals(expected, result.getSuggestedQuery(), query);
     }
 
     private void indexSampleDocuments() {
