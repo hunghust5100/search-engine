@@ -3,6 +3,7 @@ package com.matrix.search.document.service;
 import com.matrix.search.crawler.dto.RawCrawledPage;
 import com.matrix.search.document.cleaner.CleanedDocumentData;
 import com.matrix.search.document.cleaner.HtmlCleaner;
+import com.matrix.search.document.cleaner.TextNoiseFilter;
 import com.matrix.search.document.entity.WebDocument;
 import com.matrix.search.document.repository.WebDocumentRepository;
 import com.matrix.search.document.util.HashUtils;
@@ -20,7 +21,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Implementation of {@link DocumentService}.
@@ -31,10 +31,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 @Slf4j
 public class DocumentServiceImpl implements DocumentService {
-
-    private static final Set<String> LOADING_TEXT = Set.of(
-            "loading", "loading...", "loading…",
-            "đang tải ứng dụng", "đang tải ứng dụng...", "đang tải ứng dụng…");
 
     private final WebDocumentRepository repository;
     private final HtmlCleaner htmlCleaner;
@@ -109,12 +105,7 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     private boolean hasSearchableContent(CleanedDocumentData cleaned) {
-        String text = cleaned.cleanContent().strip().toLowerCase(Locale.ROOT);
-        if (text.isEmpty() || LOADING_TEXT.contains(text)) {
-            return false;
-        }
-        return !(cleaned.title().equalsIgnoreCase("Account Suspended")
-                && text.startsWith("account suspended please contact your hosting provider"));
+        return TextNoiseFilter.isSearchable(cleaned);
     }
 
     @Override

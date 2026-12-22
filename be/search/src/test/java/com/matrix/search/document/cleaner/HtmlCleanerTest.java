@@ -135,4 +135,48 @@ class HtmlCleanerTest {
         CleanedDocumentData result = htmlCleaner.clean(html, "https://hust.edu.vn");
         assertEquals("Trường Đại học Bách&Khoa \"Hà Nội\"", result.cleanContent());
     }
+
+    @Test
+    void removesHiddenElementsMicrodataModalsAndCmsNoiseContainers() {
+        String html = """
+                <html>
+                <head>
+                    <title>Thông báo học bổng HUST</title>
+                    <meta name="description" content="Thông báo học bổng - Detail - Học bổng - https://hust.edu.vn/vi/hoc-bong.html" />
+                </head>
+                <body>
+                    <a class="skip-link" href="#main">Skip to content</a>
+                    <div class="nv-microdata">2026-07-13T18:58:45+07:00 https://hust.edu.vn/logo.png</div>
+                    <div style="display: none;">Hidden SEO spam text</div>
+                    <div aria-hidden="true">Screen reader hidden icon label</div>
+                    <nav class="breadcrumb">Trang chủ &gt; Học bổng</nav>
+                    <main>
+                        <article>
+                            <h1>Thông báo học bổng tài năng năm 2026</h1>
+                            <p>Đại học Bách khoa Hà Nội trao 150 suất học bổng cho sinh viên xuất sắc học kỳ 2026.1.</p>
+                        </article>
+                    </main>
+                    <div class="social-share">Tweet Chia sẻ Facebook</div>
+                    <div class="related-news">Những tin cũ hơn Tin cũ không liên quan</div>
+                    <div id="timeoutsess">Bạn đã không sử dụng Site, Bấm vào đây để duy trì trạng thái đăng nhập. Thời gian chờ: 60 giây</div>
+                </body>
+                </html>
+                """;
+
+        CleanedDocumentData result = htmlCleaner.clean(html, "https://hust.edu.vn/vi/hoc-bong.html");
+        String content = result.cleanContent();
+
+        assertTrue(content.contains("Thông báo học bổng tài năng năm 2026"));
+        assertTrue(content.contains("150 suất học bổng"));
+        assertFalse(content.contains("Skip to content"));
+        assertFalse(content.contains("Hidden SEO spam"));
+        assertFalse(content.contains("Screen reader hidden"));
+        assertFalse(content.contains("Trang chủ > Học bổng"));
+        assertFalse(content.contains("Tweet Chia sẻ"));
+        assertFalse(content.contains("Tin cũ không liên quan"));
+        assertFalse(content.contains("duy trì trạng thái đăng nhập"));
+        // Synthetic NukeViet meta description should be rejected and replaced by clean body prefix
+        assertFalse(result.description().contains("https://"));
+        assertTrue(result.description().contains("Thông báo học bổng tài năng"));
+    }
 }
