@@ -144,9 +144,9 @@ The crawler evaluates the fraction of assessed HTML pages that yielded searchabl
 | `blocked-hosts`              | `[]`                   | Skip these exact hosts |
 | `minimum-quality-samples`    | `5`                    | Number of content samples before evaluating a host |
 | `minimum-useful-ratio`       | `0.20`                 | Minimum fraction of samples yielding searchable documents |
-| `max-pages`                  | `50000`                | Fetch attempts per run, including redirects and retries |
+| `max-pages`                  | `20000`                | Fetch attempts per run, including redirects and retries |
 | `max-depth`                  | `20`                   | Maximum link-follow depth (0 = seed pages only)     |
-| `max-duration-minutes`       | `1440`                 | Time limit per start or resume (24 hours)           |
+| `max-duration-minutes`       | `480`                  | Time limit per start or resume (8 hours)            |
 | `threads`                    | `8`                    | Worker threads per run                              |
 | `respect-robots-txt`         | `true`                 | Honor robots.txt rules                               |
 | `delay-ms`                   | `300`                  | Minimum interval between two fetches of one host     |

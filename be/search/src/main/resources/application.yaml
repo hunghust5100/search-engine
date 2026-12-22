@@ -42,9 +42,9 @@ app:
       blocked-hosts: []
       minimum-quality-samples: 5
       minimum-useful-ratio: 0.20
-      max-pages: 50000
+      max-pages: 20000
       max-depth: 20
-      max-duration-minutes: 1440
+      max-duration-minutes: 480
       threads: 8
       respect-robots-txt: true
       delay-ms: 300
