@@ -7,9 +7,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Text-level normalizer, CMS boilerplate/noise stripper, and searchability quality filter.
- * Designed from patterns observed across crawled {@code *.hust.edu.vn} pages so both
- * live HTML cleaning and already-extracted text benefit from the same rules.
+ * Bộ chuẩn hóa văn bản, xóa nhiễu/boilerplate của CMS và lọc chất lượng phục vụ tìm kiếm.
+ * Được thiết kế từ các mẫu quan sát trên dữ liệu crawl của {@code *.hust.edu.vn} để cả
+ * bước làm sạch HTML trực tiếp lẫn văn bản đã trích xuất đều dùng chung một bộ luật.
  */
 public final class TextNoiseFilter {
 
@@ -22,15 +22,18 @@ public final class TextNoiseFilter {
             "đang tải ứng dụng", "đang tải ứng dụng...", "đang tải ứng dụng…"
     );
 
-    // Whitespace normalization
+    // Chuẩn hóa khoảng trắng và ký tự điều khiển
+    // Các mã Unicode như \u00A0 (NBSP), \u2000-\u200A, \u202F, \u3000 là khoảng trắng đặc biệt dễ làm lỗi regex \\s cũ
     private static final Pattern SPECIAL_SPACES = Pattern.compile("[\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+");
+    // Ký tự ẩn / zero-width / đổi hướng chữ (BiDi) / variation selector gây nhiễu so khớp chuỗi
     private static final Pattern INVISIBLE_CHARS = Pattern.compile("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF\\u00AD\\uFE0E\\uFE0F]");
     private static final Pattern EMOJI_AND_PICTOGRAPHS = Pattern.compile(
             "[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{2300}-\\x{23FF}]+");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    // \\p{L} và \\p{N} khớp chữ cái/số mọi ngôn ngữ (bao gồm tiếng Việt có dấu)
     private static final Pattern WORD_TOKEN = Pattern.compile("[\\p{L}\\p{N}]+");
 
-    // NukeViet CMS boilerplate (hust.edu.vn, svbk, iet, act, sme, smse, scls, ...)
+    // Nhiễu đặc thù của CMS NukeViet (hust.edu.vn, svbk, iet, act, sme, smse, scls, ...)
     private static final Pattern NUKEVIET_SESSION_TIMEOUT = Pattern.compile(
             "Bạn đã không sử dụng Site,?\\s*Bấm vào đây để duy trì trạng thái đăng nhập\\.\\s*Thời gian chờ:\\s*\\d+\\s*giây",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -40,6 +43,7 @@ public final class TextNoiseFilter {
     private static final Pattern NUKEVIET_COMMENTS_PROMPT = Pattern.compile(
             "Ý kiến bạn đọc\\s+Bạn cần đăng nhập với tư cách là Thành viên chính thức để có thể bình luận\\.?",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // Khối microdata bị leak thành text: 2 mốc ISO timestamp + URL + (tùy chọn) ảnh + ngày đăng kiểu NukeViet
     private static final Pattern NUKEVIET_MICRODATA_BLOCK = Pattern.compile(
             "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:[+-]\\d{2}:\\d{2}|Z)"
                     + "\\s+\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:[+-]\\d{2}:\\d{2}|Z)"
@@ -48,15 +52,18 @@ public final class TextNoiseFilter {
                     + "(?:\\s+[^\\n]{0,120}?\\s+https?://\\S+\\.(?:png|jpg|jpeg|gif|webp|svg)(?:\\?\\S*)?)?"
                     + "(?:\\s+(?:Thứ\\s+(?:hai|ba|tư|năm|sáu|bảy)|Chủ\\s+nhật)\\s*-\\s*\\d{2}/\\d{2}/\\d{4}\\s+\\d{2}:\\d{2})?",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // Cắt từ cụm "tin liên quan" trở tới hết chuỗi vì thường là danh sách link rác cuối bài
     private static final Pattern NUKEVIET_RELATED_TAIL = Pattern.compile(
             "\\s+(?:Những tin mới hơn|Những tin cũ hơn|Các tin khác|Tin liên quan)\\s+.*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern NUKEVIET_TWEET_TAIL = Pattern.compile(
             "\\s+Tweet(?:\\s+(?:Những tin mới hơn|Những tin cũ hơn|Các tin khác|Tin liên quan).*)?$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // Lookahead (?=...) để xóa chữ "Tweet" mà không ăn mất phần nội dung/widget đứng ngay sau
     private static final Pattern NUKEVIET_TWEET_INLINE = Pattern.compile(
             "\\s+Tweet(?=\\s+(?:Ý kiến bạn đọc|Bạn đã không sử dụng Site|Giới thiệu bài viết cho bạn bè|$))",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // Dùng .*? (non-greedy) để dừng đúng ở "trao đổi quốc tế" ở cuối footer thống kê HUST
     private static final Pattern HUST_HIGHLIGHT_STATS_FOOTER = Pattern.compile(
             "\\s*NHỮNG CON SỐ NỔI BẬT\\s+THÀNH LẬP NĂM\\s+1956\\s+ĐÀO TẠO\\s*>?\\s*[\\d.,]+\\s+sinh viên chính quy.*?trao đổi quốc tế\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -64,7 +71,7 @@ public final class TextNoiseFilter {
             "(?:Đã xem|Lượt xem|Số lượt xem|Phản hồi)\\s*:\\s*\\d+",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    // Drupal library.hust.edu.vn boilerplate
+    // Boilerplate của Drupal trên library.hust.edu.vn
     private static final Pattern LIBRARY_HEADER_VI = Pattern.compile(
             "^Video hướng dẫn sử dụng thư viện:\\s*https?://\\S+\\s*(?:Module đếm lượt\\s+Tài nguyên số Đại học Bách [Kk]hoa Hà Nội\\s*)?",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -81,7 +88,7 @@ public final class TextNoiseFilter {
             "\\bTrang\\s+(?:\\d+\\s+)+sau\\s*›\\s*cuối\\s*»\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    // Generic CMS / accessibility / UI chrome
+    // Thành phần giao diện / trợ năng / điều hướng chung của CMS
     private static final Pattern LEADING_SKIP_LINK = Pattern.compile(
             "^(?:Skip to (?:main\\s+)?content|Bỏ qua tới nội dung chính)\\s+",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -98,7 +105,7 @@ public final class TextNoiseFilter {
             "\\s*(?:©\\s*\\d{4}[^.]{0,100}\\.?|Bản quyền thuộc về[^.]{0,120}\\.?)\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    // Embedded asset URLs / theme image paths
+    // Đường dẫn file ảnh nhúng hoặc ảnh theme còn sót lại trong text
     private static final Pattern ASSET_IMAGE_URL = Pattern.compile(
             "https?://\\S+\\.(?:png|jpg|jpeg|gif|webp|svg|ico)(?:\\?\\S*)?",
             Pattern.CASE_INSENSITIVE);
@@ -109,12 +116,12 @@ public final class TextNoiseFilter {
             "\\bno_image\\.(?:gif|png|jpg|jpeg|webp)\\b",
             Pattern.CASE_INSENSITIVE);
 
-    // NukeViet meta description synthetic format: "Title - [Detail|Viewcat] - Category - https://..."
+    // Định dạng meta description sinh tự động của NukeViet kiểu "... - https://..."
     private static final Pattern NUKEVIET_SYNTHETIC_DESC = Pattern.compile(
             "^.+?\\s+-\\s+https?://\\S+$",
             Pattern.CASE_INSENSITIVE);
 
-    // Low-value / placeholder / error page patterns (checked when text is short)
+    // Mẫu trang lỗi, trang chờ kích hoạt hoặc placeholder (chỉ kiểm tra khi chuỗi ngắn)
     private static final Pattern PLACEHOLDER_OR_ERROR_SHORT = Pattern.compile(
             "(?:trang thông tin này chưa kích hoạt"
                     + "|content is being updated\\.?\\s*(?:please check back later\\.?)?"
@@ -134,7 +141,7 @@ public final class TextNoiseFilter {
                     + "|thông tin(?:\\s+\\S+){0,4}\\s+đang được cập nhật\\.?)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    // research.hust.edu.vn empty section headings (e.g. lab pages with no body yet)
+    // Các tiêu đề mục rỗng trên research.hust.edu.vn (ví dụ trang phòng lab chưa có nội dung)
     private static final Pattern RESEARCH_SKELETON_HEADINGS = Pattern.compile(
             "(?:TIN TỨC NỔI BẬT"
                     + "|ĐỀ TÀI/DỰ ÁN NGHIÊN CỨU"
@@ -150,13 +157,14 @@ public final class TextNoiseFilter {
     }
 
     /**
-     * Normalize Unicode (NFD -> NFC), strip invisible/zero-width characters and emojis,
-     * and collapse all whitespace runs into a single ASCII space.
+     * Chuẩn hóa Unicode (NFD -> NFC), xóa ký tự ẩn/zero-width và emoji,
+     * sau đó gộp mọi chuỗi khoảng trắng liên tiếp thành một dấu cách ASCII.
      */
     public static String normalizeText(String text) {
         if (text == null || text.isEmpty()) {
             return "";
         }
+        // Tiếng Việt từ macOS/file hệ thống đôi khi ở dạng NFD (tách dấu); NFC đưa về dạng chuẩn để so khớp
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFC);
         normalized = SPECIAL_SPACES.matcher(normalized).replaceAll(" ");
         normalized = INVISIBLE_CHARS.matcher(normalized).replaceAll("");
@@ -165,16 +173,15 @@ public final class TextNoiseFilter {
     }
 
     /**
-     * Normalize and clean a document title.
+     * Chuẩn hóa và làm sạch tiêu đề tài liệu.
      */
     public static String cleanTitle(String rawTitle) {
         return normalizeText(rawTitle);
     }
 
     /**
-     * Normalize and filter a meta description.
-     * Returns an empty string if the description is CMS boilerplate so callers can
-     * fall back to the beginning of the cleaned body text.
+     * Chuẩn hóa và lọc thẻ meta description.
+     * Trả về chuỗi rỗng nếu là boilerplate của CMS để caller fallback về đầu nội dung sạch.
      */
     public static String cleanDescription(String rawDescription, String title) {
         String desc = normalizeText(rawDescription);
@@ -192,6 +199,7 @@ public final class TextNoiseFilter {
         if (desc.length() <= SHORT_ERROR_MAX_LENGTH && PLACEHOLDER_OR_ERROR_SHORT.matcher(desc).find()) {
             return "";
         }
+        // Tránh dùng lại meta description nếu nó chỉ lặp lại y hệt tiêu đề
         if (title != null && !title.isBlank() && desc.equalsIgnoreCase(title.trim())) {
             return "";
         }
@@ -199,9 +207,9 @@ public final class TextNoiseFilter {
     }
 
     /**
-     * Clean extracted body text by normalizing Unicode/characters and stripping
-     * recurring CMS boilerplate, microdata leaks, session banners, share/comment
-     * widgets, related-news link dumps, and embedded asset paths.
+     * Làm sạch nội dung text đã trích xuất bằng cách chuẩn hóa Unicode/ký tự và xóa
+     * boilerplate CMS, microdata rò rỉ, banner hết phiên, widget chia sẻ/bình luận,
+     * danh sách tin liên quan và đường dẫn tài nguyên nhúng.
      */
     public static String stripNoise(String rawText) {
         String text = normalizeText(rawText);
@@ -209,19 +217,19 @@ public final class TextNoiseFilter {
             return "";
         }
 
-        // 1. NukeViet microdata & embedded asset paths
+        // 1. Microdata NukeViet và đường dẫn ảnh nhúng
         text = NUKEVIET_MICRODATA_BLOCK.matcher(text).replaceAll(" ");
         text = RELATIVE_THEME_IMAGE.matcher(text).replaceAll(" ");
         text = ASSET_IMAGE_URL.matcher(text).replaceAll(" ");
         text = NO_IMAGE_FILE.matcher(text).replaceAll(" ");
 
-        // 2. Recurring headers, skip links, badges
+        // 2. Header lặp, skip link, badge đầu trang
         text = LEADING_SKIP_LINK.matcher(text).replaceFirst("");
         text = LIBRARY_HEADER_VI.matcher(text).replaceFirst("");
         text = LIBRARY_HEADER_EN.matcher(text).replaceFirst("");
         text = LEADING_PREVIEW_BADGE.matcher(text).replaceFirst("");
 
-        // 3. Trailing CMS boilerplate (loop once in order from outermost to innermost)
+        // 3. Boilerplate cuối trang của CMS (phải chuẩn hóa khoảng trắng xen kẽ vì các pattern phụ thuộc ranh giới/$)
         text = normalizeSpaces(text);
         text = NUKEVIET_SHARE_FRIEND.matcher(text).replaceFirst("");
         text = normalizeSpaces(text);
@@ -238,14 +246,14 @@ public final class TextNoiseFilter {
         text = normalizeSpaces(text);
         text = HUST_HIGHLIGHT_STATS_FOOTER.matcher(text).replaceFirst("");
 
-        // 4. Library footer & pagination
+        // 4. Footer thư viện và phân trang
         text = normalizeSpaces(text);
         text = LIBRARY_FOOTER_VI.matcher(text).replaceFirst("");
         text = LIBRARY_FOOTER_EN.matcher(text).replaceFirst("");
         text = normalizeSpaces(text);
         text = LIBRARY_PAGINATION.matcher(text).replaceFirst("");
 
-        // 5. Inline UI chrome & counters
+        // 5. Thành phần UI nội tuyến, bộ đếm và bản quyền cuối trang
         text = VIEW_AND_REPLY_COUNTERS.matcher(text).replaceAll(" ");
         text = REPEATED_MENU_WORDS.matcher(text).replaceAll(" ");
         text = REPEATED_PREV_NEXT.matcher(text).replaceAll(" ");
@@ -256,7 +264,7 @@ public final class TextNoiseFilter {
     }
 
     /**
-     * Evaluate whether a cleaned document contains enough meaningful text to be worth storing and indexing.
+     * Đánh giá xem tài liệu sau khi làm sạch có đủ nội dung có nghĩa để lưu và đánh chỉ mục hay không.
      */
     public static boolean isSearchable(CleanedDocumentData cleaned) {
         if (cleaned == null) {
@@ -281,23 +289,24 @@ public final class TextNoiseFilter {
         if (isResearchSkeleton(text)) {
             return false;
         }
-        // Tiny fragments with no meaningful phrase are dropped
+        // Loại bỏ mảnh text quá ngắn không tạo thành cụm từ có nghĩa
         if (text.length() < MIN_CONTENT_LENGTH || countWords(text) < MIN_WORD_COUNT) {
             return false;
         }
-        // Pages whose body only repeats a short title/year label without prose
+        // Loại trang mà phần thân chỉ lặp lại tiêu đề ngắn/nhãn năm mà không có nội dung bài viết
         return !(!title.isEmpty() && text.equalsIgnoreCase(title));
     }
 
     /**
-     * Check specifically whether text matches a short error, unactivated site,
-     * login-only screen, or "content is being updated" placeholder.
+     * Kiểm tra riêng xem văn bản có khớp trang lỗi ngắn, site chưa kích hoạt,
+     * màn hình chỉ có đăng nhập hoặc placeholder "đang cập nhật" hay không.
      */
     public static boolean isPlaceholderOrError(String text) {
         if (text == null || text.isBlank()) {
             return true;
         }
         String stripped = normalizeText(text);
+        // Chỉ áp dụng cho chuỗi ngắn để tránh xóa nhầm bài viết dài có nhắc tới từ khóa lỗi
         if (stripped.length() > SHORT_ERROR_MAX_LENGTH) {
             return false;
         }
@@ -305,7 +314,7 @@ public final class TextNoiseFilter {
     }
 
     /**
-     * Check whether text consists solely of empty {@code research.hust.edu.vn} section headings.
+     * Kiểm tra xem văn bản có chỉ toàn các tiêu đề mục rỗng của {@code research.hust.edu.vn} hay không.
      */
     public static boolean isResearchSkeleton(String text) {
         if (text == null || text.isBlank()) {
@@ -315,18 +324,20 @@ public final class TextNoiseFilter {
         if (!matcher.find()) {
             return false;
         }
+        // Reset matcher để quét lại toàn bộ chuỗi và kiểm tra phần chữ còn lại sau khi gỡ khung tiêu đề
         String remainder = normalizeSpaces(matcher.reset().replaceAll(" "));
         return remainder.length() < 25;
     }
 
     /**
-     * Truncate text without cutting inside a word when possible.
+     * Cắt chuỗi mà không làm đứt giữa từ nếu có thể.
      */
     public static String truncateAtWordBoundary(String text, int maxLength) {
         if (text == null || text.length() <= maxLength) {
             return text == null ? "" : text;
         }
         int lastSpace = text.lastIndexOf(' ', maxLength);
+        // Chỉ cắt ở dấu cách gần nhất nếu không làm mất quá nửa độ dài mong muốn
         if (lastSpace >= maxLength / 2) {
             return text.substring(0, lastSpace).trim();
         }
@@ -334,7 +345,7 @@ public final class TextNoiseFilter {
     }
 
     /**
-     * Count alphanumeric word tokens in text.
+     * Đếm số token từ chữ/số trong văn bản.
      */
     public static int countWords(String text) {
         if (text == null || text.isEmpty()) {

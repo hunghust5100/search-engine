@@ -11,9 +11,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Jsoup-based HTML content cleaner and metadata extractor.
- * Strips script, style, navigation, footer, hidden/microdata, and CMS boilerplate
- * elements, then applies {@link TextNoiseFilter} to produce clean searchable text.
+ * Bộ làm sạch HTML và trích xuất metadata dựa trên Jsoup.
+ * Loại bỏ các thẻ script, style, điều hướng, chân trang, phần tử ẩn/microdata
+ * và nhiễu từ CMS, sau đó dùng {@link TextNoiseFilter} để tạo văn bản sạch phục vụ tìm kiếm.
  */
 @Component
 @Slf4j
@@ -28,7 +28,7 @@ public class HtmlCleaner {
             Pattern.CASE_INSENSITIVE);
 
     /**
-     * Structural and semantic tags that do not contain meaningful searchable content.
+     * Các thẻ cấu trúc và ngữ nghĩa không chứa nội dung tìm kiếm có giá trị.
      */
     private static final String UNWANTED_TAGS_SELECTOR =
             "script, style, noscript, iframe, svg, header, footer, nav, aside, form, " +
@@ -39,7 +39,8 @@ public class HtmlCleaner {
             "[aria-hidden=true], [hidden]";
 
     /**
-     * Common CMS boilerplate, modal, share, comment, breadcrumb, and pagination selectors.
+     * Các selector phổ biến của CMS: boilerplate, modal, nút chia sẻ, bình luận,
+     * breadcrumb và phân trang.
      */
     private static final String NOISE_CONTAINER_SELECTOR =
             "#timeoutsess, .timeoutsess, .nv-microdata, " +
@@ -57,11 +58,11 @@ public class HtmlCleaner {
     private static final Set<String> PROTECTED_TAGS = Set.of("html", "body", "main", "article");
 
     /**
-     * Clean raw HTML and extract title, description, and clean content.
+     * Làm sạch HTML thô và trích xuất tiêu đề, mô tả cùng nội dung sạch.
      *
-     * @param rawHtml the raw HTML markup
-     * @param baseUri base URI for resolving relative links if needed
-     * @return cleaned document data
+     * @param rawHtml mã HTML thô
+     * @param baseUri URI gốc để hỗ trợ chuẩn hóa link tương đối nếu cần
+     * @return dữ liệu tài liệu đã được làm sạch
      */
     public CleanedDocumentData clean(String rawHtml, String baseUri) {
         if (rawHtml == null || rawHtml.isBlank()) {
@@ -87,21 +88,21 @@ public class HtmlCleaner {
                     .build();
         }
 
-        // 1. Extract title before removing tags
+        // 1. Lấy tiêu đề trước khi xóa các thẻ
         String title = extractTitle(doc);
 
-        // 2. Extract and filter description from meta tags before stripping
+        // 2. Lấy và lọc mô tả từ thẻ meta trước khi dọn dẹp DOM
         String rawDescription = extractDescription(doc);
         String description = TextNoiseFilter.cleanDescription(rawDescription, title);
 
-        // 3. Remove structural noise, CMS widgets, and hidden/microdata elements
+        // 3. Xóa các thành phần nhiễu cấu trúc, widget CMS và phần tử ẩn/microdata
         removeNoiseElements(doc);
 
-        // 4. Extract clean text from body and run text-level noise filtering
+        // 4. Trích xuất text sạch từ body rồi chạy lọc nhiễu ở tầng văn bản
         Element body = doc.body() != null ? doc.body() : doc;
         String cleanContent = TextNoiseFilter.stripNoise(body.text());
 
-        // If description is empty or was rejected as boilerplate, fallback to the beginning of cleanContent
+        // Nếu thiếu mô tả hoặc bị loại vì là boilerplate thì lấy phần đầu nội dung sạch làm dự phòng
         if (description.isBlank() && !cleanContent.isBlank()) {
             description = TextNoiseFilter.truncateAtWordBoundary(cleanContent, MAX_PREVIEW_DESC_LENGTH);
         }
@@ -119,17 +120,17 @@ public class HtmlCleaner {
         if (body == null) {
             return;
         }
-        // Strip non-content metadata tags inside body (e.g. inline microdata meta/link)
+        // Xóa các thẻ metadata không phải nội dung nằm trong body (ví dụ microdata meta/link)
         body.select("meta, link").remove();
 
-        // Strip common CMS noise containers while protecting root structural tags
+        // Xóa các khối nhiễu phổ biến của CMS nhưng vẫn giữ các thẻ khung gốc
         for (Element el : body.select(NOISE_CONTAINER_SELECTOR)) {
             if (!isProtectedTag(el)) {
                 el.remove();
             }
         }
 
-        // Strip elements explicitly hidden via inline CSS (display:none / visibility:hidden)
+        // Xóa các phần tử bị ẩn tường minh bằng inline CSS (display:none / visibility:hidden)
         for (Element el : body.select("[style]")) {
             if (!isProtectedTag(el) && el.hasParent()
                     && INLINE_HIDDEN_STYLE.matcher(el.attr("style")).find()) {
@@ -143,13 +144,13 @@ public class HtmlCleaner {
     }
 
     private String extractTitle(Document doc) {
-        // Priority 1: <title> tag
+        // Ưu tiên 1: thẻ <title>
         String title = TextNoiseFilter.cleanTitle(doc.title());
         if (!title.isBlank()) {
             return title;
         }
 
-        // Priority 2: OpenGraph or Twitter title
+        // Ưu tiên 2: OpenGraph hoặc Twitter title
         Element ogTitle = doc.selectFirst("meta[property=og:title], meta[name=twitter:title]");
         if (ogTitle != null && ogTitle.hasAttr("content")) {
             String ogText = TextNoiseFilter.cleanTitle(ogTitle.attr("content"));
@@ -158,7 +159,7 @@ public class HtmlCleaner {
             }
         }
 
-        // Priority 3: <h1> heading
+        // Ưu tiên 3: thẻ tiêu đề <h1>
         Element h1 = doc.selectFirst("h1");
         if (h1 != null) {
             String h1Text = TextNoiseFilter.cleanTitle(h1.text());
@@ -171,13 +172,13 @@ public class HtmlCleaner {
     }
 
     private String extractDescription(Document doc) {
-        // Priority 1: meta description
+        // Ưu tiên 1: meta description
         Element metaDesc = doc.selectFirst("meta[name=description], meta[name=Description]");
         if (metaDesc != null && metaDesc.hasAttr("content") && !metaDesc.attr("content").isBlank()) {
             return metaDesc.attr("content");
         }
 
-        // Priority 2: OpenGraph description
+        // Ưu tiên 2: OpenGraph description
         Element ogDesc = doc.selectFirst("meta[property=og:description], meta[name=twitter:description]");
         if (ogDesc != null && ogDesc.hasAttr("content") && !ogDesc.attr("content").isBlank()) {
             return ogDesc.attr("content");
