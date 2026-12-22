@@ -38,6 +38,10 @@ app:
       seed-urls:
         - https://hust.edu.vn
       allowed-domain-suffix: hust.edu.vn
+      allowed-hosts: []
+      blocked-hosts: []
+      minimum-quality-samples: 5
+      minimum-useful-ratio: 0.20
       max-pages: 500
       max-depth: 4
       threads: 8

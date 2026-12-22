@@ -17,6 +17,10 @@ public class CrawlerConfig {
 
     private List<String> seedUrls = new ArrayList<>(List.of("https://hust.edu.vn"));
     private String allowedDomainSuffix = "hust.edu.vn";
+    private List<String> allowedHosts = new ArrayList<>();
+    private List<String> blockedHosts = new ArrayList<>();
+    private int minimumQualitySamples = 5;
+    private double minimumUsefulRatio = 0.20;
     private int maxPages = 500;
     private int maxDepth = 4;
     private int threads = 8;

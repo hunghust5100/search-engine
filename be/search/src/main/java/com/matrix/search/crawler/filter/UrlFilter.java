@@ -52,6 +52,10 @@ public class UrlFilter {
      * @return the canonical absolute URL, or empty when the URL must not be crawled
      */
     public Optional<String> normalizeAndFilter(String rawUrl, String baseUrl) {
+        return normalizeAndFilter(rawUrl, baseUrl, config.getAllowedDomainSuffix());
+    }
+
+    public Optional<String> normalizeAndFilter(String rawUrl, String baseUrl, String allowedDomainSuffix) {
         if (rawUrl == null || rawUrl.isBlank()) {
             return Optional.empty();
         }
@@ -65,7 +69,7 @@ public class UrlFilter {
                         ? URI.create(base.getScheme() + "://" + base.getRawAuthority() + base.getRawPath() + trimmed)
                         : base.resolve(resolved);
             }
-            return canonicalize(resolved);
+            return canonicalize(resolved, allowedDomainSuffix);
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
@@ -75,11 +79,15 @@ public class UrlFilter {
      * Checks whether the host is the allowed domain itself or one of its subdomains.
      */
     public boolean isAllowedHost(String host) {
+        return isAllowedHost(host, config.getAllowedDomainSuffix());
+    }
+
+    private boolean isAllowedHost(String host, String allowedDomainSuffix) {
         if (host == null) {
             return false;
         }
         String normalized = host.toLowerCase(Locale.ROOT);
-        String suffix = config.getAllowedDomainSuffix().toLowerCase(Locale.ROOT);
+        String suffix = allowedDomainSuffix.toLowerCase(Locale.ROOT);
         return normalized.equals(suffix) || normalized.endsWith("." + suffix);
     }
 
@@ -96,7 +104,7 @@ public class UrlFilter {
         return normalized.substring(0, normalized.length() - suffix.length() - 1);
     }
 
-    private Optional<String> canonicalize(URI uri) {
+    private Optional<String> canonicalize(URI uri, String allowedDomainSuffix) {
         String scheme = uri.getScheme();
         if (scheme == null) {
             return Optional.empty();
@@ -107,7 +115,7 @@ public class UrlFilter {
         }
 
         String host = uri.getHost();
-        if (host == null || !isAllowedHost(host) || uri.getRawUserInfo() != null) {
+        if (!isAllowedHost(host, allowedDomainSuffix) || uri.getRawUserInfo() != null) {
             return Optional.empty();
         }
 

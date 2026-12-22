@@ -28,4 +28,14 @@ public class CrawlStartRequest {
 
     /** Number of parallel worker threads for this run. */
     private Integer threads;
+
+    /** Exact hosts to crawl. Empty allows all hosts within the configured suffix. */
+    private List<String> allowedHosts;
+
+    /** Exact hosts to skip. Empty clears the configured blocklist for this run. */
+    private List<String> blockedHosts;
+
+    public CrawlStartRequest(List<String> seedUrls, Integer maxPages, Integer maxDepth, Integer threads) {
+        this(seedUrls, maxPages, maxDepth, threads, null, null);
+    }
 }

@@ -1,6 +1,7 @@
 package com.matrix.search.crawler.robots;
 
 import com.matrix.search.config.CrawlerConfig;
+import com.matrix.search.crawler.domain.DomainOutcome;
 import com.matrix.search.crawler.filter.UrlFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * Fetches, parses and caches {@code robots.txt} rules per origin, scoped to the
@@ -36,21 +38,22 @@ public class RobotsTxtService {
 
     private final CrawlerConfig config;
     private final UrlFilter urlFilter;
-    private final ConcurrentHashMap<String, RobotsRules> rulesByOrigin = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Lookup> rulesByOrigin = new ConcurrentHashMap<>();
 
     /**
      * Checks whether the given absolute URL may be fetched under its origin's robots.txt.
      */
     public boolean isAllowed(String url) {
-        try {
-            URI uri = URI.create(url.trim());
-            if (uri.getHost() == null) {
-                return false;
-            }
-            return rulesFor(uri).isAllowed(targetPath(uri));
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
+        return check(url, urlFilter::isAllowedHost, config.getUserAgent(),
+                config.getTimeoutMs(), config.getAllowedDomainSuffix()).allowed();
+    }
+
+    public Decision check(String url, Predicate<String> hostAllowed, String userAgent, int timeoutMs,
+                          String allowedDomainSuffix) {
+        return allowedUrl(url, null, hostAllowed, allowedDomainSuffix)
+                .map(uri -> rulesFor(uri, hostAllowed, userAgent, timeoutMs, allowedDomainSuffix)
+                        .decide(targetPath(uri)))
+                .orElseGet(() -> new Decision(false, 0L, DomainOutcome.ROBOTS_DENIED, null));
     }
 
     /**
@@ -58,15 +61,8 @@ public class RobotsTxtService {
      * or 0 when the file is absent or specifies no delay.
      */
     public long crawlDelayMs(String url) {
-        try {
-            URI uri = URI.create(url.trim());
-            if (uri.getHost() == null) {
-                return 0L;
-            }
-            return rulesFor(uri).crawlDelayMs();
-        } catch (IllegalArgumentException e) {
-            return 0L;
-        }
+        return check(url, urlFilter::isAllowedHost, config.getUserAgent(),
+                config.getTimeoutMs(), config.getAllowedDomainSuffix()).crawlDelayMs();
     }
 
     /**
@@ -76,21 +72,30 @@ public class RobotsTxtService {
         rulesByOrigin.clear();
     }
 
-    private RobotsRules rulesFor(URI url) {
-        String origin = url.getScheme().toLowerCase(Locale.ROOT)
-                + "://"
-                + url.getHost().toLowerCase(Locale.ROOT);
-        return rulesByOrigin.computeIfAbsent(origin, this::fetchRules);
+    private Optional<URI> allowedUrl(String url, String baseUrl, Predicate<String> hostAllowed,
+                                     String allowedDomainSuffix) {
+        return urlFilter.normalizeAndFilter(url, baseUrl, allowedDomainSuffix)
+                .map(URI::create)
+                .filter(uri -> hostAllowed.test(uri.getHost()));
     }
 
-    private RobotsRules fetchRules(String origin) {
+    private Lookup rulesFor(URI url, Predicate<String> hostAllowed, String userAgent, int timeoutMs,
+                            String allowedDomainSuffix) {
+        String origin = url.getScheme() + "://" + url.getRawAuthority();
+        return rulesByOrigin.computeIfAbsent(origin,
+                key -> fetchRules(key, hostAllowed, userAgent, timeoutMs, allowedDomainSuffix));
+    }
+
+    private Lookup fetchRules(String origin, Predicate<String> hostAllowed, String userAgent, int timeoutMs,
+                              String allowedDomainSuffix) {
         String robotsUrl = origin + "/robots.txt";
         String currentUrl = robotsUrl;
+        Integer redirectStatus = null;
         try {
             for (int redirects = 0; redirects <= MAX_ROBOTS_REDIRECTS; redirects++) {
                 Connection.Response response = Jsoup.connect(currentUrl)
-                        .userAgent(config.getUserAgent())
-                        .timeout(config.getTimeoutMs())
+                        .userAgent(userAgent)
+                        .timeout(timeoutMs)
                         .ignoreHttpErrors(true)
                         .ignoreContentType(true)
                         .maxBodySize(MAX_ROBOTS_BYTES)
@@ -98,27 +103,59 @@ public class RobotsTxtService {
                         .execute();
                 int status = response.statusCode();
                 if (status >= 200 && status < 300 && status != 206) {
-                    return parse(response.charset("UTF-8").readBody(), botToken());
+                    String body = response.charset("UTF-8").readBody();
+                    if (response.isTruncated()) {
+                        return failedLookup(DomainOutcome.ROBOTS_HTTP_ERROR, status, redirectStatus);
+                    }
+                    return new Lookup(parse(body, botToken(userAgent)), null, status);
                 }
+                boolean rateLimited = status == 429 || (status == 503 && response.header("Retry-After") != null);
                 response.bodyStream().close();
                 if (status >= 400 && status < 500 && status != 401 && status != 403 && status != 429) {
                     log.debug("robots.txt at {} returned {}; crawling permitted", robotsUrl, status);
-                    return RobotsRules.ALLOW_ALL;
+                    return new Lookup(RobotsRules.ALLOW_ALL, null, status);
                 }
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                    Optional<String> target = urlFilter.normalizeAndFilter(response.header("Location"), currentUrl);
+                    if (redirectStatus == null) {
+                        redirectStatus = status;
+                    }
+                    Optional<URI> target = allowedUrl(response.header("Location"), currentUrl,
+                            hostAllowed, allowedDomainSuffix);
                     if (target.isPresent() && redirects < MAX_ROBOTS_REDIRECTS) {
-                        currentUrl = target.get();
+                        currentUrl = target.get().toASCIIString();
                         continue;
                     }
                 }
                 log.info("No usable robots.txt at {} (HTTP {}); crawling disallowed", robotsUrl, status);
-                return RobotsRules.disallowAll();
+                DomainOutcome failure = switch (status) {
+                    case 401, 403 -> DomainOutcome.ROBOTS_DENIED;
+                    default -> rateLimited ? DomainOutcome.ROBOTS_RATE_LIMITED : DomainOutcome.ROBOTS_HTTP_ERROR;
+                };
+                return failedLookup(failure, status, redirectStatus);
             }
         } catch (IOException | IllegalArgumentException e) {
             log.info("No usable robots.txt at {} ({}); crawling disallowed", robotsUrl, e.getMessage());
         }
-        return RobotsRules.disallowAll();
+        return failedLookup(DomainOutcome.ROBOTS_NETWORK_ERROR, null, redirectStatus);
+    }
+
+    private Lookup failedLookup(DomainOutcome outcome, Integer status, Integer redirectStatus) {
+        return redirectStatus == null
+                ? new Lookup(RobotsRules.disallowAll(), outcome, status)
+                : new Lookup(RobotsRules.disallowAll(), DomainOutcome.ROBOTS_REDIRECT_REJECTED, redirectStatus);
+    }
+
+    public record Decision(boolean allowed, long crawlDelayMs, DomainOutcome outcome, Integer httpStatus) {}
+
+    private record Lookup(RobotsRules rules, DomainOutcome failure, Integer httpStatus) {
+        Decision decide(String path) {
+            if (failure != null) {
+                return new Decision(false, 0L, failure, httpStatus);
+            }
+            boolean allowed = rules.isAllowed(path);
+            return new Decision(allowed, rules.crawlDelayMs(), allowed ? null : DomainOutcome.ROBOTS_DENIED,
+                    allowed ? null : httpStatus);
+        }
     }
 
     /**
@@ -214,8 +251,7 @@ public class RobotsTxtService {
         return query == null ? path : path + "?" + query;
     }
 
-    private String botToken() {
-        String userAgent = config.getUserAgent() == null ? "" : config.getUserAgent();
+    private String botToken(String userAgent) {
         int slash = userAgent.indexOf('/');
         return (slash > 0 ? userAgent.substring(0, slash) : userAgent).trim().toLowerCase(Locale.ROOT);
     }
