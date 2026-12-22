@@ -4,6 +4,7 @@ import com.matrix.search.common.LuceneFields;
 import com.matrix.search.search.dto.SearchHitDto;
 import com.matrix.search.search.dto.SearchRequest;
 import com.matrix.search.search.dto.SearchResponse;
+import com.matrix.search.spellcheck.QuerySpellChecker;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.document.Document;
@@ -80,6 +81,7 @@ public class SearchServiceImpl implements SearchService {
 
     private final Directory directory;
     private final Analyzer vietnameseAnalyzer;
+    private final QuerySpellChecker spellChecker = new QuerySpellChecker();
 
     public SearchServiceImpl(Directory directory, Analyzer vietnameseAnalyzer) {
         this.directory = directory;
@@ -142,6 +144,11 @@ public class SearchServiceImpl implements SearchService {
 
                 SearchResponse response = new SearchResponse();
                 response.setQuery(rawQuery);
+                try {
+                    response.setSuggestedQuery(spellChecker.suggest(rawQuery, reader));
+                } catch (IOException | RuntimeException ex) {
+                    log.warn("Spelling suggestions unavailable for index version {}", reader.getVersion(), ex);
+                }
                 response.setSubdomain(normalizedSubdomain);
                 response.setTotalHits(totalHits);
                 response.setPage(page);
