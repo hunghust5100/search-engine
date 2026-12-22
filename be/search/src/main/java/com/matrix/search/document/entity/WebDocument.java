@@ -1,12 +1,11 @@
 package com.matrix.search.document.entity;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
-import jakarta.persistence.Lob;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
@@ -18,21 +17,14 @@ import lombok.NoArgsConstructor;
 import java.time.Instant;
 
 /**
- * Normalized web document entity stored in H2 and indexed into Apache Lucene.
+ * Normalized web document entity stored in SQLite and indexed into Apache Lucene.
  */
 @Data
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
-@Table(
-        name = "web_documents",
-        indexes = {
-                @Index(name = "idx_web_documents_subdomain", columnList = "subdomain"),
-                @Index(name = "idx_web_documents_indexed", columnList = "indexed"),
-                @Index(name = "idx_web_documents_content_hash", columnList = "contentHash")
-        }
-)
+@Table(name = "web_documents")
 public class WebDocument {
 
     @Id
@@ -51,8 +43,7 @@ public class WebDocument {
     @Column(length = 1024)
     private String description;
 
-    @Lob
-    @Column(columnDefinition = "CLOB")
+    @Column(columnDefinition = "TEXT")
     private String cleanContent;
 
     @Column(length = 64)
@@ -63,9 +54,11 @@ public class WebDocument {
     private boolean indexed = false;
 
     @Column(nullable = false)
+    @Convert(converter = InstantTextConverter.class)
     private Instant crawledAt;
 
     @Column(nullable = false)
+    @Convert(converter = InstantTextConverter.class)
     private Instant updatedAt;
 
     @PrePersist

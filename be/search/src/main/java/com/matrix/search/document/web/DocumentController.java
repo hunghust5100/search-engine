@@ -32,7 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Optional;
 
 /**
- * REST API for viewing stored WebDocuments in H2, stats, and testing HTML cleaning.
+ * REST API for viewing stored WebDocuments, stats, and testing HTML cleaning.
  */
 @RestController
 @RequestMapping("/api/documents")
@@ -70,7 +70,7 @@ public class DocumentController {
         return ResponseEntity.ok(docOpt.get());
     }
 
-    @Operation(summary = "Thống kê số lượng WebDocument trong CSDL H2")
+    @Operation(summary = "Thống kê số lượng WebDocument trong CSDL SQLite")
     @GetMapping("/stats")
     public ResponseEntity<DocumentStatsResponse> getStats() {
         long total = documentService.countTotalDocuments();
