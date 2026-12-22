@@ -29,7 +29,7 @@ app:
       index-dir: ../data/lucene-index
     indexer:
       interval-ms: 10000
-      batch-size: 25
+      batch-size: 100
     vncorenlp:
       models-base-dir: ../models/vncorenlp
       annotators:

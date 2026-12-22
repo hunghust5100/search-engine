@@ -1,25 +1,16 @@
 package com.matrix.search.nlp.service;
 
-import jakarta.annotation.PostConstruct;
+import com.matrix.search.nlp.normalizer.VietnameseTextNormalizer;
 import lombok.RequiredArgsConstructor;
-import org.apache.lucene.analysis.CharArraySet;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import vn.pipeline.Annotation;
 import vn.pipeline.VnCoreNLP;
 import vn.pipeline.Word;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,38 +21,13 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class VietnameseNlpServiceImpl implements VietnameseNlpService {
 
-    private static final String STOPWORDS_RESOURCE = "nlp/vietnamese-stopwords.txt";
-    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{M}+");
-    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\p{Cntrl}&&[^\r\n\t]]");
     private static final Pattern LINE_PATTERN = Pattern.compile("[^\\r\\n]+");
 
     private final VnCoreNLP vnCoreNLP;
 
-    private Set<String> stopwords = Collections.emptySet();
-    private CharArraySet luceneStopwords = CharArraySet.EMPTY_SET;
-
-    /**
-     * Load Vietnamese stopwords from classpath after bean construction.
-     */
-    @PostConstruct
-    public void init() throws IOException {
-        Set<String> loaded = new LinkedHashSet<>();
-        ClassPathResource resource = new ClassPathResource(STOPWORDS_RESOURCE);
-        if (resource.exists()) {
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    String trimmed = Normalizer.normalize(line.trim(), Normalizer.Form.NFC)
-                            .toLowerCase(Locale.ROOT);
-                    if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
-                        loaded.add(trimmed);
-                    }
-                }
-            }
-        }
-        this.stopwords = Collections.unmodifiableSet(loaded);
-        this.luceneStopwords = new CharArraySet(loaded, true);
+    @Override
+    public String normalize(String text) {
+        return VietnameseTextNormalizer.normalizeForSegmentation(text);
     }
 
     @Override
@@ -89,34 +55,14 @@ public class VietnameseNlpServiceImpl implements VietnameseNlpService {
         List<String> result = new ArrayList<>(segmented.size());
         for (SegmentedToken token : segmented) {
             String lower = token.term().toLowerCase(Locale.ROOT);
-            if (!isMeaningfulToken(lower) || stopwords.contains(lower)) {
-                continue;
-            }
-            result.add(lower);
+            result.addAll(VietnameseTextNormalizer.normalizeToken(lower));
         }
         return result;
     }
 
     @Override
     public String removeAccents(String text) {
-        if (text == null || text.isEmpty()) {
-            return "";
-        }
-        String decomposed = Normalizer.normalize(text, Normalizer.Form.NFD);
-        String withoutMarks = COMBINING_MARKS.matcher(decomposed).replaceAll("");
-        return withoutMarks.replace('đ', 'd').replace('Đ', 'D');
-    }
-
-    @Override
-    public Set<String> getStopwords() {
-        return stopwords;
-    }
-
-    /**
-     * Return Lucene-compatible stopword set for {@link org.apache.lucene.analysis.StopFilter}.
-     */
-    public CharArraySet getLuceneStopwords() {
-        return luceneStopwords;
+        return VietnameseTextNormalizer.removeAccents(text);
     }
 
     /**
@@ -132,7 +78,6 @@ public class VietnameseNlpServiceImpl implements VietnameseNlpService {
 
         while (lineMatcher.find()) {
             int lineStart = lineMatcher.start();
-            int lineEnd = lineMatcher.end();
             String rawLine = lineMatcher.group();
             String cleanedLine = cleanForNlp(rawLine);
             if (cleanedLine.isBlank()) {
@@ -145,7 +90,7 @@ public class VietnameseNlpServiceImpl implements VietnameseNlpService {
 
             for (Word word : words) {
                 String form = word.getForm();
-                if (form == null || form.isBlank() || !isMeaningfulToken(form)) {
+                if (form == null || form.isBlank() || !VietnameseTextNormalizer.isMeaningfulToken(form)) {
                     continue;
                 }
                 OffsetRange localRange = locateTokenOffsets(rawLine, form, localCursor, lineLen);
@@ -172,17 +117,7 @@ public class VietnameseNlpServiceImpl implements VietnameseNlpService {
     }
 
     private String cleanForNlp(String rawText) {
-        String normalized = Normalizer.normalize(rawText, Normalizer.Form.NFC);
-        return CONTROL_CHARS.matcher(normalized).replaceAll(" ");
-    }
-
-    private boolean isMeaningfulToken(String token) {
-        for (int i = 0; i < token.length(); i++) {
-            if (Character.isLetterOrDigit(token.charAt(i))) {
-                return true;
-            }
-        }
-        return false;
+        return VietnameseTextNormalizer.normalizeForSegmentation(rawText);
     }
 
     private OffsetRange locateTokenOffsets(String rawText, String form, int cursor, int maxLen) {

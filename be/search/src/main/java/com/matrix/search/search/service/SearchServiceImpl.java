@@ -52,13 +52,19 @@ public class SearchServiceImpl implements SearchService {
     private static final String[] SEARCH_FIELDS = {
             LuceneFields.TITLE,
             LuceneFields.DESCRIPTION,
-            LuceneFields.CONTENT
+            LuceneFields.CONTENT,
+            LuceneFields.TITLE_FOLDED,
+            LuceneFields.DESCRIPTION_FOLDED,
+            LuceneFields.CONTENT_FOLDED
     };
 
     private static final Map<String, Float> FIELD_BOOSTS = Map.of(
             LuceneFields.TITLE, 3.0f,
             LuceneFields.DESCRIPTION, 1.5f,
-            LuceneFields.CONTENT, 1.0f
+            LuceneFields.CONTENT, 1.0f,
+            LuceneFields.TITLE_FOLDED, 1.5f,
+            LuceneFields.DESCRIPTION_FOLDED, 0.75f,
+            LuceneFields.CONTENT_FOLDED, 0.5f
     );
 
     private static final float BM25_K1 = 1.2f;
@@ -211,15 +217,27 @@ public class SearchServiceImpl implements SearchService {
         if (highlightedContent != null && !highlightedContent.isBlank()) {
             return highlightedContent;
         }
+        String highlightedContentFolded = highlightField(highlighter, LuceneFields.CONTENT_FOLDED, content);
+        if (highlightedContentFolded != null && !highlightedContentFolded.isBlank()) {
+            return highlightedContentFolded;
+        }
 
         String highlightedDescription = highlightField(highlighter, LuceneFields.DESCRIPTION, description);
         if (highlightedDescription != null && !highlightedDescription.isBlank()) {
             return highlightedDescription;
         }
+        String highlightedDescriptionFolded = highlightField(highlighter, LuceneFields.DESCRIPTION_FOLDED, description);
+        if (highlightedDescriptionFolded != null && !highlightedDescriptionFolded.isBlank()) {
+            return highlightedDescriptionFolded;
+        }
 
         String highlightedTitle = highlightField(highlighter, LuceneFields.TITLE, title);
         if (highlightedTitle != null && !highlightedTitle.isBlank()) {
             return highlightedTitle;
+        }
+        String highlightedTitleFolded = highlightField(highlighter, LuceneFields.TITLE_FOLDED, title);
+        if (highlightedTitleFolded != null && !highlightedTitleFolded.isBlank()) {
+            return highlightedTitleFolded;
         }
 
         if (content != null && !content.isBlank()) {

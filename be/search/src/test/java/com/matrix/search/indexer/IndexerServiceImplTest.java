@@ -89,6 +89,12 @@ class IndexerServiceImplTest {
             assertEquals(CRAWLED_AT, Instant.parse(stored.get(LuceneFields.CRAWLED_AT)));
             assertEquals(1, searcher.count(term(LuceneFields.TITLE, "tuyển")));
             assertEquals(1, searcher.count(term(LuceneFields.DESCRIPTION, "hướng")));
+            assertEquals(1, searcher.count(term(LuceneFields.TITLE_FOLDED, "tuyển")));
+            assertEquals(1, searcher.count(term(LuceneFields.DESCRIPTION_FOLDED, "hướng")));
+            assertEquals(1, searcher.count(term(LuceneFields.CONTENT_FOLDED, "thông")));
+            assertEquals(null, stored.get(LuceneFields.TITLE_FOLDED));
+            assertEquals(null, stored.get(LuceneFields.DESCRIPTION_FOLDED));
+            assertEquals(null, stored.get(LuceneFields.CONTENT_FOLDED));
             assertEquals(2, searcher.count(term(LuceneFields.SUBDOMAIN, "hust.edu.vn")));
 
             Document empty = findOne(searcher, LuceneFields.ID, "2");

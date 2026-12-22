@@ -169,6 +169,40 @@ class SearchServiceAndControllerTest {
         assertEquals(HttpStatus.BAD_REQUEST, badResponse.getStatusCode());
     }
 
+    @Test
+    void supportsExactPhraseQueriesAndRanksAccentedMatchHigherThanUnaccented() {
+        WebDocument accentedDoc = createDoc(
+                100L,
+                "https://soict.hust.edu.vn/ai-accented",
+                "soict.hust.edu.vn",
+                "Nghiên cứu trí tuệ nhân tạo",
+                "Phòng thí nghiệm trí tuệ nhân tạo",
+                "Các đề tài trí tuệ nhân tạo tại trường.");
+
+        WebDocument unaccentedDoc = createDoc(
+                101L,
+                "https://soict.hust.edu.vn/ai-unaccented",
+                "soict.hust.edu.vn",
+                "Nghien cuu tri tue nhan tao",
+                "Phong thi nghiem tri tue nhan tao",
+                "Cac de tai tri tue nhan tao tai truong.");
+
+        indexerService.indexBatch(List.of(accentedDoc, unaccentedDoc));
+
+        SearchResponse phraseAccented = searchService.search(new SearchRequest("\"trí tuệ nhân tạo\"", null, 0, 10));
+        assertTrue(phraseAccented.getTotalHits() >= 1L);
+        assertEquals("https://soict.hust.edu.vn/ai-accented", phraseAccented.getHits().getFirst().getUrl());
+
+        SearchResponse phraseUnaccented = searchService.search(new SearchRequest("\"tri tue nhan tao\"", null, 0, 10));
+        assertEquals(2L, phraseUnaccented.getTotalHits());
+
+        SearchResponse rankingCheck = searchService.search(new SearchRequest("trí tuệ nhân tạo", null, 0, 10));
+        assertEquals(2L, rankingCheck.getTotalHits());
+        assertEquals("https://soict.hust.edu.vn/ai-accented", rankingCheck.getHits().get(0).getUrl());
+        assertTrue(rankingCheck.getHits().get(0).getScore() > rankingCheck.getHits().get(1).getScore(),
+                "Accented match must outrank unaccented-only match");
+    }
+
     private void indexSampleDocuments() {
         WebDocument doc1 = createDoc(
                 10L,

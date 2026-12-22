@@ -20,13 +20,20 @@ public final class LuceneDocumentMapper {
             throw new IllegalArgumentException("WebDocument must have a database ID");
         }
 
+        String title = Objects.requireNonNullElse(source.getTitle(), "");
+        String description = Objects.requireNonNullElse(source.getDescription(), "");
+        String content = Objects.requireNonNullElse(source.getCleanContent(), "");
+
         Document document = new Document();
         document.add(new StringField(LuceneFields.ID, source.getId().toString(), Store.YES));
         document.add(new StringField(LuceneFields.URL, source.getUrl(), Store.YES));
         document.add(new StringField(LuceneFields.SUBDOMAIN, source.getSubdomain(), Store.YES));
-        document.add(new TextField(LuceneFields.TITLE, Objects.requireNonNullElse(source.getTitle(), ""), Store.YES));
-        document.add(new TextField(LuceneFields.DESCRIPTION, Objects.requireNonNullElse(source.getDescription(), ""), Store.YES));
-        document.add(new TextField(LuceneFields.CONTENT, Objects.requireNonNullElse(source.getCleanContent(), ""), Store.YES));
+        document.add(new TextField(LuceneFields.TITLE, title, Store.YES));
+        document.add(new TextField(LuceneFields.DESCRIPTION, description, Store.YES));
+        document.add(new TextField(LuceneFields.CONTENT, content, Store.YES));
+        document.add(new TextField(LuceneFields.TITLE_FOLDED, title, Store.NO));
+        document.add(new TextField(LuceneFields.DESCRIPTION_FOLDED, description, Store.NO));
+        document.add(new TextField(LuceneFields.CONTENT_FOLDED, content, Store.NO));
         document.add(new StoredField(LuceneFields.CRAWLED_AT, source.getCrawledAt().toString()));
         return document;
     }

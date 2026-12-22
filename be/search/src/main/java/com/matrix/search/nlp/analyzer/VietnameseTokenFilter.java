@@ -1,6 +1,6 @@
 package com.matrix.search.nlp.analyzer;
 
-import com.matrix.search.nlp.service.VietnameseNlpService;
+import com.matrix.search.nlp.normalizer.VietnameseTextNormalizer;
 import org.apache.lucene.analysis.TokenFilter;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
@@ -8,17 +8,29 @@ import org.apache.lucene.analysis.tokenattributes.PositionIncrementAttribute;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
-import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
-import java.util.Set;
 
 /**
- * Custom Lucene {@link TokenFilter} that expands accented and compound Vietnamese tokens
- * into unaccented variants and constituent syllables at the same position ({@code posInc = 0}).
+ * Custom Lucene {@link TokenFilter} that normalizes Vietnamese tokens (tone placement, dots,
+ * hyphens) without stopword removal.
+ *
+ * <p>In {@link Mode#ACCENTED}, compound tokens are preserved sequentially as accented terms.
+ * In {@link Mode#FOLDED}, tokens are stripped of accents and split on {@code _} into sequential
+ * syllables with {@code positionIncrement = 1} so phrase queries match accurately.</p>
  */
 public final class VietnameseTokenFilter extends TokenFilter {
 
-    private final VietnameseNlpService nlpService;
+    /**
+     * Token emission strategy determined per Lucene field.
+     */
+    public enum Mode {
+        ACCENTED,
+        FOLDED
+    }
+
+    private final Mode mode;
     private final CharTermAttribute termAttr = addAttribute(CharTermAttribute.class);
     private final PositionIncrementAttribute posIncrAttr = addAttribute(PositionIncrementAttribute.class);
 
@@ -26,11 +38,11 @@ public final class VietnameseTokenFilter extends TokenFilter {
     private State savedState;
 
     /**
-     * Create a filter wrapping an upstream {@link TokenStream}.
+     * Create a filter wrapping an upstream {@link TokenStream} with the specified mode.
      */
-    public VietnameseTokenFilter(TokenStream input, VietnameseNlpService nlpService) {
+    public VietnameseTokenFilter(TokenStream input, Mode mode) {
         super(input);
-        this.nlpService = nlpService;
+        this.mode = mode;
     }
 
     @Override
@@ -45,47 +57,52 @@ public final class VietnameseTokenFilter extends TokenFilter {
         if (!pendingTokens.isEmpty()) {
             restoreState(savedState);
             termAttr.setEmpty().append(pendingTokens.poll());
-            posIncrAttr.setPositionIncrement(0);
+            posIncrAttr.setPositionIncrement(1);
             return true;
         }
 
-        if (!input.incrementToken()) {
-            return false;
-        }
+        int skippedPositions = 0;
+        while (input.incrementToken()) {
+            int inputPosInc = posIncrAttr.getPositionIncrement();
+            String current = termAttr.toString();
+            List<String> expanded = expandToken(current);
+            if (expanded.isEmpty()) {
+                skippedPositions += inputPosInc;
+                continue;
+            }
 
-        String current = termAttr.toString();
-        Set<String> variants = collectVariants(current);
-        if (!variants.isEmpty()) {
-            pendingTokens.addAll(variants);
-            savedState = captureState();
+            termAttr.setEmpty().append(expanded.getFirst());
+            posIncrAttr.setPositionIncrement(inputPosInc + skippedPositions);
+            if (expanded.size() > 1) {
+                for (int i = 1; i < expanded.size(); i++) {
+                    pendingTokens.add(expanded.get(i));
+                }
+                savedState = captureState();
+            }
+            return true;
         }
-        return true;
+        return false;
     }
 
-    private Set<String> collectVariants(String current) {
-        Set<String> variants = new LinkedHashSet<>();
-
-        String unaccented = nlpService.removeAccents(current);
-        if (!unaccented.isEmpty() && !unaccented.equals(current)) {
-            variants.add(unaccented);
+    private List<String> expandToken(String current) {
+        List<String> normalized = VietnameseTextNormalizer.normalizeToken(current);
+        if (normalized.isEmpty() || mode == Mode.ACCENTED) {
+            return normalized;
         }
 
-        if (current.indexOf('_') >= 0) {
-            String[] syllables = current.split("_");
-            Set<String> stopwords = nlpService.getStopwords();
-            for (String syllable : syllables) {
-                if (syllable.isEmpty() || stopwords.contains(syllable)) {
-                    continue;
+        List<String> syllables = new ArrayList<>();
+        for (String token : normalized) {
+            String unaccented = VietnameseTextNormalizer.removeAccents(token);
+            if (unaccented.indexOf('_') >= 0) {
+                for (String part : unaccented.split("_")) {
+                    if (VietnameseTextNormalizer.isMeaningfulToken(part)) {
+                        syllables.add(part);
+                    }
                 }
-                if (!syllable.equals(current)) {
-                    variants.add(syllable);
-                }
-                String syllableUnaccented = nlpService.removeAccents(syllable);
-                if (!syllableUnaccented.isEmpty() && !syllableUnaccented.equals(current)) {
-                    variants.add(syllableUnaccented);
-                }
+            } else if (VietnameseTextNormalizer.isMeaningfulToken(unaccented)) {
+                syllables.add(unaccented);
             }
         }
-        return variants;
+        return syllables;
     }
 }
