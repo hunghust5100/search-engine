@@ -1,0 +1,26 @@
+.search-bar, .search-row {
+    position: relative;
+}
+
+#querySuggestions {
+    position: absolute;
+    z-index: 5;
+    inset: 100% 0 auto;
+    margin: 4px 0 0;
+    padding: 4px;
+    list-style: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 10%);
+}
+
+#querySuggestions li {
+    padding: 8px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+#querySuggestions li:hover, #querySuggestions [aria-selected="true"] {
+    background: #f1f3f5;
+}

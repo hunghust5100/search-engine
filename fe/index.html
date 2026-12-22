@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HUST Search Engine</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="autocomplete.css">
+    <script src="autocomplete.js" defer></script>
 </head>
 <body>
     <header class="topbar">
@@ -31,11 +33,14 @@
                     <input
                         type="text"
                         id="queryInput"
+                        role="combobox" aria-label="Từ khóa tìm kiếm" aria-autocomplete="list"
+                        aria-controls="querySuggestions" aria-expanded="false"
                         placeholder="Nhập từ khóa tìm kiếm (có dấu hoặc không dấu, vd: tuyển sinh đại học bách khoa)..."
                         autocomplete="off"
                         autofocus
                     >
                     <button type="submit" class="btn btn-primary" id="searchBtn">Tìm kiếm</button>
+                    <ul id="querySuggestions" role="listbox" aria-label="Gợi ý tìm kiếm" hidden></ul>
                 </div>
 
                 <div class="filter-row">

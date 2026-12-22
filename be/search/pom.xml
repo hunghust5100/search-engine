@@ -123,6 +123,19 @@
 	</profiles>
 
 	<build>
+		<resources>
+			<resource>
+				<directory>src/main/resources</directory>
+			</resource>
+			<resource>
+				<directory>${project.basedir}/../../fe</directory>
+				<targetPath>static</targetPath>
+				<includes>
+					<include>autocomplete.js</include>
+					<include>autocomplete.css</include>
+				</includes>
+			</resource>
+		</resources>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
