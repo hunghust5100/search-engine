@@ -55,6 +55,19 @@ Chạy các lệnh PowerShell sau từ `be/search` với JDK 25. Nếu đang dù
 
 Công cụ mở nguồn H2 ở chế độ chỉ đọc, chuyển tài liệu và kiểm tra từng trường. Nếu đích đã có tài liệu, công cụ đối chiếu chúng với nguồn và dừng khi phát hiện khác biệt. Các tài liệu cũ cung cấp lịch sử tên miền. Chỉ các lượt thu thập chạy trên phiên bản SQLite mới có dữ liệu để tiếp tục sau khi dừng.
 
+### Tự động xuất dữ liệu sau khi thu thập
+
+Khi crawler chuyển sang `COMPLETED`, hệ thống lập chỉ mục cho các tài liệu còn chờ rồi tự động cập nhật hai tệp trong `be/data/snapshots/`. Có thể đổi thư mục đích bằng `app.search.crawler.snapshot-dir`.
+
+- `hust_search.sqlite` là bản sao toàn bộ cơ sở dữ liệu, bao gồm tài liệu từ các lượt trước và tiến trình thu thập.
+- `documents.csv` được xuất từ chính bản sao đó, gồm toàn bộ tài liệu trong bảng `web_documents`.
+
+Chờ `GET /api/index/status` trả về `state = IDLE` và `exportPending = false` trước khi sử dụng hai tệp. Trong lúc xuất, hệ thống hiển thị `EXPORTING` và tạm khóa nút bắt đầu lượt mới. Bạn vẫn có thể tìm kiếm. Nếu thấy `EXPORT_FAILED`, hãy kiểm tra nhật ký máy chủ, đóng các tệp đang mở và dùng lệnh xuất thủ công bên dưới.
+
+Lượt bị dừng, gián đoạn hoặc thất bại sẽ giữ nguyên bản sao trước đó. Khi bạn tiếp tục và hoàn thành lượt thu thập, hệ thống mới xuất dữ liệu. Việc khởi động máy chủ hoặc lập lại chỉ mục riêng lẻ không kích hoạt xuất. Ứng dụng không tự commit hay đẩy dữ liệu lên GitHub.
+
+### Xuất thủ công
+
 Để sao lưu hoặc xuất dữ liệu, chọn tên tệp mới cho mỗi lần chạy. Ví dụ sau tạo bản sao SQLite rồi xuất CSV từ chính bản sao đó.
 
 ```powershell
@@ -159,7 +172,7 @@ Crawled pages are handed to the document module via `DocumentService.saveOrUpdat
 
 Khi ứng dụng khởi động, hệ thống kiểm tra các tài liệu đang chờ lập chỉ mục. Sau đó, cứ 10 giây hệ thống kiểm tra lại. Khi crawler hoàn tất, dừng hoặc gặp lỗi, hệ thống yêu cầu thêm một lượt cập nhật ngay. Lượt này chạy nền nên trạng thái `COMPLETED` của crawler có thể xuất hiện trước khi tất cả tài liệu sẵn sàng để tìm kiếm.
 
-Lucene lưu từng lô 25 tài liệu. Bạn có thể tìm kiếm ngay sau khi lô đầu tiên được lưu. Để xem kết quả mới, hãy tìm lại. Mở **Crawler → Chỉ mục tìm kiếm** để xem tiến độ, cập nhật ngay hoặc tạo lại toàn bộ chỉ mục. Có thể chỉnh `app.search.indexer.interval-ms` và `app.search.indexer.batch-size` trong `application.yaml`.
+Lucene lưu từng lô 100 tài liệu. Bạn có thể tìm kiếm ngay sau khi lô đầu tiên được lưu. Để xem kết quả mới, hãy tìm lại. Mở **Crawler → Chỉ mục tìm kiếm** để xem tiến độ, cập nhật ngay hoặc tạo lại toàn bộ chỉ mục. Có thể chỉnh `app.search.indexer.interval-ms` và `app.search.indexer.batch-size` trong `application.yaml`.
 
 | Phương thức | API | Chức năng |
 |---|---|---|

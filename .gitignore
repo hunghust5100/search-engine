@@ -1,6 +1,7 @@
 # Runtime data
 be/data/db/*
 !be/data/db/.gitkeep
+be/data/snapshots/.crawl-export-*/
 be/data/lucene-index/*
 !be/data/lucene-index/.gitkeep
 be/data/raw-docs/*

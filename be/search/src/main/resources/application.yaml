@@ -35,6 +35,7 @@ app:
       annotators:
         - wseg
     crawler:
+      snapshot-dir: ../data/snapshots
       seed-urls:
         - https://hust.edu.vn
       allowed-domain-suffix: hust.edu.vn

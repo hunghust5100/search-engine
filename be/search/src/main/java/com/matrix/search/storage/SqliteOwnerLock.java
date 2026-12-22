@@ -31,7 +31,7 @@ public final class SqliteOwnerLock implements AutoCloseable {
         lock = acquire(lockPath);
     }
 
-    private static Path databasePath(String url) throws IOException {
+    static Path databasePath(String url) throws IOException {
         if (!url.startsWith(SQLITE)) {
             return null;
         }

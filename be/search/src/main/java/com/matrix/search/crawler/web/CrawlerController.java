@@ -29,14 +29,16 @@ public class CrawlerController {
     @Operation(summary = "Start a new crawl run",
             description = "Starts an asynchronous multi-threaded crawl. All request body fields are optional "
                     + "and default to the configured crawler settings. "
-                    + "Returns 409 when a crawl is already running.")
+                    + "Returns 409 during a crawl or while its final index and snapshots are being written.")
     @PostMapping("/start")
     public ResponseEntity<?> start(@RequestBody(required = false) CrawlStartRequest request) {
         try {
             CrawlStartRequest effective = request != null ? request : CrawlStartRequest.builder().build();
             return ResponseEntity.accepted().body(crawlerService.start(effective));
         } catch (IllegalStateException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(crawlerService.status());
+            CrawlStatusResponse status = crawlerService.status();
+            status.setMessage(e.getMessage());
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(status);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(ErrorResponse.of(HttpStatus.BAD_REQUEST, e.getMessage()));
         }

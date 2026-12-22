@@ -1,7 +1,9 @@
 package com.matrix.search.indexer.service;
 
+import com.matrix.search.crawler.model.CrawlState;
 import com.matrix.search.document.entity.WebDocument;
 import com.matrix.search.document.service.DocumentService;
+import com.matrix.search.storage.CrawlSnapshotExporter;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.lucene.index.DirectoryReader;
@@ -14,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -25,15 +28,16 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @DependsOn("sqliteOwnerLock")
 public class IndexingCoordinator {
-    public enum State { IDLE, INDEXING, REBUILDING, FAILED }
+    public enum State { IDLE, INDEXING, REBUILDING, EXPORTING, EXPORT_FAILED, FAILED }
 
     public record Status(State state, long totalDocuments, long indexedDocuments,
-                         long unindexedDocuments, Instant lastCompletedAt) {}
+                         long unindexedDocuments, Instant lastCompletedAt, boolean exportPending) {}
 
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("lucene-indexer").factory());
     private final DocumentService documents;
     private final IndexerService indexer;
+    private final CrawlSnapshotExporter snapshots;
     private final JdbcTemplate jdbc;
     private final Directory directory;
     private final int batchSize;
@@ -41,15 +45,18 @@ public class IndexingCoordinator {
     private volatile State state = State.IDLE;
     private volatile Instant lastCompletedAt;
     private boolean flushRequested;
+    private volatile boolean exportPending;
 
     public IndexingCoordinator(DocumentService documents, IndexerService indexer, JdbcTemplate jdbc,
-                               Directory directory, @Value("${app.search.indexer.batch-size:25}") int batchSize,
+                               Directory directory, CrawlSnapshotExporter snapshots,
+                               @Value("${app.search.indexer.batch-size:100}") int batchSize,
                                @Value("${app.search.indexer.interval-ms:10000}") long intervalMs) {
         if (batchSize < 1 || intervalMs < 1) {
             throw new IllegalArgumentException("Indexer batch-size and interval-ms must be positive");
         }
         this.documents = documents;
         this.indexer = indexer;
+        this.snapshots = snapshots;
         this.jdbc = jdbc;
         this.directory = directory;
         this.batchSize = batchSize;
@@ -88,11 +95,11 @@ public class IndexingCoordinator {
     public Status status() {
         return jdbc.queryForObject("SELECT COUNT(*), COALESCE(SUM(indexed), 0) FROM web_documents",
                 (row, n) -> new Status(state, row.getLong(1), row.getLong(2),
-                        row.getLong(1) - row.getLong(2), lastCompletedAt));
+                        row.getLong(1) - row.getLong(2), lastCompletedAt, exportPending));
     }
 
     private boolean busy() {
-        return state == State.INDEXING || state == State.REBUILDING;
+        return state == State.INDEXING || state == State.REBUILDING || state == State.EXPORTING;
     }
 
     public synchronized boolean request(boolean rebuild) {
@@ -104,7 +111,12 @@ public class IndexingCoordinator {
         return true;
     }
 
-    public synchronized void crawlFinished() {
+    public boolean isExportPending() {
+        return exportPending;
+    }
+
+    public synchronized void crawlFinished(CrawlState outcome) {
+        exportPending = outcome == CrawlState.COMPLETED;
         // A running rebuild or batch may already have taken its final database snapshot.
         if (busy()) {
             flushRequested = true;
@@ -127,14 +139,33 @@ public class IndexingCoordinator {
                 result = State.FAILED;
             }
             synchronized (this) {
-                if (!flushRequested) {
-                    state = result;
-                    return;
+                if (flushRequested) {
+                    flushRequested = false;
+                    rebuild = false;
+                    state = State.INDEXING;
+                    continue;
                 }
-                flushRequested = false;
-                rebuild = false;
-                state = State.INDEXING;
+                if (exportPending && result == State.IDLE) {
+                    state = State.EXPORTING;
+                    break;
+                }
+                state = result;
+                exportPending = false;
+                return;
             }
+        }
+        // A new crawl cannot start until the snapshot captures this completed run.
+        try {
+            if (Thread.currentThread().isInterrupted() || exists(false)) {
+                throw new IllegalStateException("Final indexing did not finish");
+            }
+            snapshots.export();
+            state = State.IDLE;
+        } catch (IOException | SQLException | RuntimeException ex) {
+            log.error("Could not export the completed crawl", ex);
+            state = State.EXPORT_FAILED;
+        } finally {
+            exportPending = false;
         }
     }
 

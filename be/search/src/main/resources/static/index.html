@@ -545,10 +545,13 @@
 
         function renderIndex(s) {
             const rebuilding = s.state === 'REBUILDING';
-            const busy = rebuilding || s.state === 'INDEXING';
+            const exporting = s.state === 'EXPORTING';
+            const exportFailed = s.state === 'EXPORT_FAILED';
+            const busy = rebuilding || exporting || s.state === 'INDEXING';
             const failed = s.state === 'FAILED';
             const count = `${s.indexedDocuments}/${s.totalDocuments} tài liệu`;
-            const label = failed ? 'Lỗi lập chỉ mục' : rebuilding ? 'Đang tạo lại'
+            const label = exporting ? 'Đang xuất SQLite và CSV' : exportFailed ? 'Lỗi xuất dữ liệu'
+                : failed ? 'Lỗi lập chỉ mục' : rebuilding ? 'Đang tạo lại'
                 : busy ? 'Đang cập nhật' : s.unindexedDocuments ? 'Chờ cập nhật' : 'Đã cập nhật';
             indexSummary.textContent = `${label} · ${count}`;
             indexProgress.hidden = false;
@@ -557,8 +560,11 @@
             else indexProgress.value = s.indexedDocuments;
             indexPendingBtn.disabled = busy || !s.unindexedDocuments;
             indexRebuildBtn.disabled = busy;
-            indexNotice.hidden = !failed && !busy && !s.unindexedDocuments;
-            indexNotice.textContent = failed ? 'Không thể cập nhật chỉ mục. Kết quả có thể chưa đầy đủ.'
+            document.getElementById('startCrawlBtn').disabled = Boolean(s.exportPending);
+            indexNotice.hidden = !exportFailed && !failed && !busy && !s.unindexedDocuments;
+            indexNotice.textContent = exportFailed ? 'Xuất dữ liệu thất bại. Hãy kiểm tra nhật ký máy chủ.'
+                : exporting ? 'Đang lưu bản sao SQLite và CSV. Bạn vẫn có thể tìm kiếm.'
+                : failed ? 'Không thể cập nhật chỉ mục. Kết quả có thể chưa đầy đủ.'
                 : rebuilding ? 'Đang tạo lại chỉ mục. Bạn vẫn có thể tìm trên bản hiện có.'
                 : `${count} đã có trong chỉ mục. Tìm lại sau khi cập nhật để xem thêm kết quả.`;
         }

@@ -118,6 +118,9 @@ public class CrawlerServiceImpl implements CrawlerService {
     }
 
     private void requireInactive() {
+        if (indexing.isExportPending()) {
+            throw new IllegalStateException("The previous crawl is finishing its index and snapshots.");
+        }
         if (shuttingDown || activeRun != null) {
             throw new IllegalStateException("A crawl cannot be started while another run is active or the app is shutting down.");
         }
@@ -321,7 +324,7 @@ public class CrawlerServiceImpl implements CrawlerService {
                     return;
                 }
                 activeRun = null;
-                indexing.crawlFinished();
+                indexing.crawlFinished(state);
             }
             if (interrupted) {
                 Thread.currentThread().interrupt();
