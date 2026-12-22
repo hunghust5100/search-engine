@@ -1,14 +1,22 @@
 package com.matrix.search.crawler.service;
 
 import com.matrix.search.config.CrawlerConfig;
+import com.matrix.search.crawler.domain.DomainInventory;
+import com.matrix.search.crawler.domain.DomainOutcome;
+import com.matrix.search.crawler.domain.DomainPolicy;
 import com.matrix.search.crawler.dto.CrawlStartRequest;
 import com.matrix.search.crawler.dto.CrawlStatusResponse;
 import com.matrix.search.crawler.dto.RawCrawledPage;
 import com.matrix.search.crawler.filter.UrlFilter;
 import com.matrix.search.crawler.model.CrawlState;
 import com.matrix.search.crawler.robots.RobotsTxtService;
+import com.matrix.search.crawler.robots.RobotsTxtService.Decision;
+import com.matrix.search.crawler.service.CrawlSessionStore.Result;
+import com.matrix.search.crawler.service.CrawlSessionStore.Session;
+import com.matrix.search.crawler.service.CrawlSessionStore.Settings;
 import com.matrix.search.crawler.service.HostFrontier.Task;
 import com.matrix.search.document.service.DocumentService;
+import com.matrix.search.indexer.service.IndexingCoordinator;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,127 +37,168 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * Multi-threaded crawler engine for hust.edu.vn and its subdomains.
- *
- * <p>Each crawl run owns a fixed worker pool that consumes a shared URL frontier.
- * Workers claim URLs atomically from a visited set, verify robots.txt permission,
- * throttle per-host fetches, fetch the page with Jsoup, hand the raw page to the
- * document module (when an implementation is registered) and enqueue newly
- * discovered in-domain links up to the configured depth. A supervisor thread
- * finalizes the run state once every worker has terminated.</p>
- */
+/** Runs one crawl session at a time using a durable queue and a per-host scheduler. */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class CrawlerServiceImpl implements CrawlerService {
 
-    /** Hard upper bound for a single crawl run before workers are forcibly stopped. */
     private static final long MAX_CRAWL_DURATION_MINUTES = 120;
-
-    /** Grace period after a forced pool shutdown. */
     private static final long FORCE_STOP_GRACE_SECONDS = 30;
-
-    /** Maximum size (bytes) of a fetched page body. */
     private static final int MAX_BODY_SIZE_BYTES = 5 * 1024 * 1024;
-
-    /** Upper bound for worker threads accepted from a start request. */
     private static final int MAX_THREADS = 64;
-
     private static final int MAX_REDIRECTS = 10;
     private static final Set<Integer> REDIRECT_STATUSES = Set.of(301, 302, 303, 307, 308);
     private static final long DEFAULT_BACKOFF_MS = TimeUnit.MINUTES.toMillis(1);
-
-    private static final AtomicInteger RUN_COUNTER = new AtomicInteger();
 
     private final CrawlerConfig config;
     private final UrlFilter urlFilter;
     private final RobotsTxtService robotsTxtService;
     private final ObjectProvider<DocumentService> documentService;
+    private final CrawlSessionStore sessions;
+    private final DomainInventory inventory;
+    private final IndexingCoordinator indexing;
 
-    /** Guards crawl lifecycle transitions (start/stop). */
     private final Object lifecycleLock = new Object();
-    private volatile CrawlRun activeRun;
-    private volatile CrawlRun lastFinishedRun;
+    private CrawlRun activeRun;
+    private boolean shuttingDown;
 
     @Override
     public CrawlStatusResponse start(CrawlStartRequest request) {
         synchronized (lifecycleLock) {
-            CrawlRun current = activeRun;
-            if (current != null) {
-                throw new IllegalStateException("A crawl is already running; stop it before starting a new one.");
+            requireInactive();
+            CrawlStartRequest effective = request == null ? CrawlStartRequest.builder().build() : request;
+            DomainPolicy policy = DomainPolicy.resolve(config, effective);
+            boolean explicitSeeds = effective.getSeedUrls() != null && !effective.getSeedUrls().isEmpty();
+            List<String> requested = explicitSeeds ? effective.getSeedUrls() : config.getSeedUrls();
+            Set<String> hosts = new LinkedHashSet<>();
+            Set<String> seeds = new LinkedHashSet<>();
+            selectSeeds(requested, policy, hosts, seeds);
+            if (seeds.isEmpty() && !explicitSeeds) {
+                selectSeeds(policy.allowedHosts().stream().sorted().map(host -> "https://" + host).toList(),
+                        policy, hosts, seeds);
             }
-            CrawlRun run = createRun(request == null ? CrawlStartRequest.builder().build() : request);
-            robotsTxtService.clearCache();
-            activeRun = run;
-            run.begin();
-            log.info("Crawl started: seeds={}, maxPages={}, maxDepth={}, threads={}",
-                    run.seeds, run.maxPages, run.maxDepth, run.threads);
-            return snapshot(run);
+            if (seeds.isEmpty()) {
+                throw new IllegalArgumentException("No valid seed URL matches the crawl scope.");
+            }
+            Settings settings = new Settings(List.copyOf(seeds), resolveMaxPages(effective),
+                    resolveMaxDepth(effective), resolveThreads(effective), config.getAllowedDomainSuffix(),
+                    config.isRespectRobotsTxt(), config.getDelayMs(), config.getTimeoutMs(),
+                    config.getUserAgent(), policy);
+            return launch(new CrawlRun(sessions.create(settings, hosts), settings), false);
         }
+    }
+
+    private void selectSeeds(List<String> requested, DomainPolicy policy, Set<String> hosts, Set<String> seeds) {
+        for (String seed : requested) {
+            urlFilter.normalizeAndFilter(seed, null).ifPresent(url -> {
+                Task task = new Task(url, 0, 0);
+                hosts.add(task.host());
+                if (policy.allows(task.host())) {
+                    seeds.add(task.url());
+                }
+            });
+        }
+    }
+
+    @Override
+    public CrawlStatusResponse resume() {
+        synchronized (lifecycleLock) {
+            requireInactive();
+            Session last = sessions.latest();
+            if (last == null || !last.status().isResumable()) {
+                throw new IllegalStateException("No crawl session is available to resume.");
+            }
+            return launch(new CrawlRun(last.id(), last.settings()), true);
+        }
+    }
+
+    private void requireInactive() {
+        if (shuttingDown || activeRun != null) {
+            throw new IllegalStateException("A crawl cannot be started while another run is active or the app is shutting down.");
+        }
+    }
+
+    private CrawlStatusResponse launch(CrawlRun run, boolean resume) {
+        sessions.loadFrontier(run.id, run.frontier);
+        if (resume) {
+            sessions.resume(run.id);
+        }
+        CrawlStatusResponse accepted = status();
+        robotsTxtService.clearCache();
+        activeRun = run;
+        run.begin();
+        log.info("Crawl session {} began with seeds={}, maxPages={}, maxDepth={}, threads={}",
+                run.id, run.settings.seeds(), run.settings.maxPages(), run.settings.maxDepth(), run.settings.threads());
+        return accepted;
     }
 
     @Override
     public CrawlStatusResponse stop() {
         synchronized (lifecycleLock) {
-            CrawlRun run = activeRun;
-            if (run == null) {
+            if (activeRun == null) {
                 throw new IllegalStateException("No crawl is currently running.");
             }
-            run.stop();
-            return snapshot(run);
+            activeRun.requestStop();
+            return status();
         }
     }
 
     @Override
     public CrawlStatusResponse status() {
-        CrawlRun run = activeRun;
-        if (run != null) {
-            return snapshot(run);
+        Session last = sessions.latest();
+        if (last == null) {
+            return CrawlStatusResponse.builder()
+                    .state(CrawlState.IDLE)
+                    .seedUrls(config.getSeedUrls())
+                    .allowedHosts(config.getAllowedHosts())
+                    .blockedHosts(config.getBlockedHosts())
+                    .maxPages(config.getMaxPages())
+                    .maxDepth(config.getMaxDepth())
+                    .threads(config.getThreads())
+                    .message("No crawl has been started yet.")
+                    .build();
         }
-        CrawlRun last = lastFinishedRun;
-        return last != null ? snapshot(last) : idleStatus();
+        CrawlStatusResponse status = last.status();
+        status.setMessage(switch (status.getState()) {
+            case RUNNING -> "Crawl in progress.";
+            case STOPPING -> "Stop requested. Workers are finishing their current fetches.";
+            case COMPLETED -> "Crawl completed with %d pages fetched and %d failed."
+                    .formatted(status.getPagesCrawled(), status.getPagesFailed());
+            case STOPPED -> "Crawl stopped with %d pages fetched and %d failed."
+                    .formatted(status.getPagesCrawled(), status.getPagesFailed());
+            case FAILED -> "Crawl aborted by an unexpected internal error.";
+            case IDLE -> "Crawl is idle.";
+        });
+        return status;
     }
 
-    /**
-     * Stops any still-running crawl when the application shuts down.
-     */
     @PreDestroy
     void shutdown() {
+        CrawlRun run;
         synchronized (lifecycleLock) {
-            if (activeRun != null) {
-                activeRun.stop();
+            shuttingDown = true;
+            run = activeRun;
+            if (run == null) {
+                return;
             }
+            run.requestStop();
         }
-    }
-
-    private CrawlRun createRun(CrawlStartRequest request) {
-        List<String> seeds = resolveSeeds(request);
-        if (seeds.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "No valid seed URL belongs to *." + config.getAllowedDomainSuffix() + "; nothing to crawl.");
+        try {
+            run.supervisor.join(TimeUnit.SECONDS.toMillis(FORCE_STOP_GRACE_SECONDS));
+            if (run.supervisor.isAlive()) {
+                run.workers.shutdownNow();
+                run.supervisor.join(TimeUnit.SECONDS.toMillis(FORCE_STOP_GRACE_SECONDS));
+            }
+        } catch (InterruptedException e) {
+            run.workers.shutdownNow();
+            Thread.currentThread().interrupt();
         }
-        return new CrawlRun(seeds, resolveMaxPages(request), resolveMaxDepth(request), resolveThreads(request));
-    }
-
-    private List<String> resolveSeeds(CrawlStartRequest request) {
-        List<String> requested = request.getSeedUrls() != null && !request.getSeedUrls().isEmpty()
-                ? request.getSeedUrls()
-                : config.getSeedUrls();
-        LinkedHashSet<String> seeds = new LinkedHashSet<>();
-        for (String seed : requested) {
-            urlFilter.normalizeAndFilter(seed, null).ifPresentOrElse(
-                    seeds::add,
-                    () -> log.warn("Ignoring invalid or off-domain seed URL: {}", seed));
-        }
-        return List.copyOf(seeds);
     }
 
     private int resolveMaxPages(CrawlStartRequest request) {
@@ -176,53 +225,6 @@ public class CrawlerServiceImpl implements CrawlerService {
         return requested;
     }
 
-    private CrawlStatusResponse snapshot(CrawlRun run) {
-        return CrawlStatusResponse.builder()
-                .state(run.state)
-                .startedAt(run.startedAt)
-                .finishedAt(run.finishedAt)
-                .seedUrls(run.seeds)
-                .maxPages(run.maxPages)
-                .maxDepth(run.maxDepth)
-                .threads(run.threads)
-                .pagesCrawled(run.crawled.get())
-                .pagesFailed(run.failed.get())
-                .pageFetchAttempts(run.attempted.get())
-                .pageRequestsBackedOff(run.backedOff.get())
-                .pagesStored(run.stored.get())
-                .pagesSkippedContent(run.contentSkipped.get())
-                .pagesFailedPersistence(run.persistenceFailed.get())
-                .urlsDiscovered(run.discovered.get())
-                .urlsQueued(run.frontier.size())
-                .urlsSkippedRobots(run.robotsSkipped.get())
-                .message(describe(run))
-                .build();
-    }
-
-    private CrawlStatusResponse idleStatus() {
-        return CrawlStatusResponse.builder()
-                .state(CrawlState.IDLE)
-                .seedUrls(config.getSeedUrls())
-                .maxPages(config.getMaxPages())
-                .maxDepth(config.getMaxDepth())
-                .threads(config.getThreads())
-                .message("No crawl has been started yet.")
-                .build();
-    }
-
-    private String describe(CrawlRun run) {
-        return switch (run.state) {
-            case RUNNING -> "Crawl in progress.";
-            case STOPPING -> "Stop requested; workers are finishing their current fetches.";
-            case COMPLETED -> "Crawl completed: %d pages fetched, %d failed."
-                    .formatted(run.crawled.get(), run.failed.get());
-            case STOPPED -> "Crawl stopped: %d pages fetched, %d failed."
-                    .formatted(run.crawled.get(), run.failed.get());
-            case FAILED -> "Crawl aborted by an unexpected internal error.";
-            default -> "Crawl is idle.";
-        };
-    }
-
     private static long retryDelayMs(String retryAfter) {
         if (retryAfter == null || retryAfter.isBlank()) {
             return DEFAULT_BACKOFF_MS;
@@ -241,273 +243,275 @@ public class CrawlerServiceImpl implements CrawlerService {
         }
     }
 
-    private static long boundedDelay(long delayMs) {
-        // Longer delays outlive the run and need not be converted into a nanosecond deadline.
-        return Math.min(delayMs, TimeUnit.MINUTES.toMillis(MAX_CRAWL_DURATION_MINUTES + 1));
+    private static long deadlineAfter(long delayMs) {
+        long now = System.currentTimeMillis();
+        return now + Math.min(Math.max(0L, delayMs), Long.MAX_VALUE - now);
     }
 
-    /**
-     * A single crawl run: its own frontier, visited set, counters, worker pool and supervisor.
-     */
+    private static Result outcome(DomainOutcome outcome, Integer status) {
+        return new Result(outcome, status, List.of(), Set.of(), 0L, null);
+    }
+
     private final class CrawlRun {
 
-        final List<String> seeds;
-        final int maxPages;
-        final int maxDepth;
-        final int threads;
-
+        final String id;
+        final Settings settings;
         final HostFrontier frontier = new HostFrontier();
-        final Set<String> visited = ConcurrentHashMap.newKeySet();
-        final AtomicInteger attempted = new AtomicInteger();
-        final AtomicInteger crawled = new AtomicInteger();
-        final AtomicInteger failed = new AtomicInteger();
-        final AtomicInteger backedOff = new AtomicInteger();
-        final AtomicInteger stored = new AtomicInteger();
-        final AtomicInteger contentSkipped = new AtomicInteger();
-        final AtomicInteger persistenceFailed = new AtomicInteger();
-        final AtomicInteger discovered = new AtomicInteger();
-        final AtomicInteger robotsSkipped = new AtomicInteger();
-        final AtomicBoolean stopRequested = new AtomicBoolean();
+        final ExecutorService workers;
+        final Thread supervisor;
 
-        final Instant startedAt = Instant.now();
-        volatile Instant finishedAt;
-        volatile CrawlState state = CrawlState.RUNNING;
+        private final AtomicBoolean stopRequested = new AtomicBoolean();
+        private final AtomicBoolean failed = new AtomicBoolean();
 
-        private final ExecutorService workers;
-        private final Thread supervisor;
-
-        CrawlRun(List<String> seeds, int maxPages, int maxDepth, int threads) {
-            this.seeds = seeds;
-            this.maxPages = maxPages;
-            this.maxDepth = maxDepth;
-            this.threads = threads;
-            this.workers = Executors.newFixedThreadPool(threads);
-            this.supervisor = new Thread(this::supervise, "crawl-supervisor-" + RUN_COUNTER.incrementAndGet());
-            for (String seed : seeds) {
-                enqueue(new Task(seed, 0, 0));
-            }
+        CrawlRun(String id, Settings settings) {
+            this.id = id;
+            this.settings = settings;
+            workers = Executors.newFixedThreadPool(settings.threads());
+            supervisor = new Thread(this::supervise, "crawl-supervisor-" + id);
         }
 
         void begin() {
-            for (int i = 0; i < threads; i++) {
+            for (int i = 0; i < settings.threads(); i++) {
                 workers.submit(this::workerLoop);
             }
+            workers.shutdown();
             supervisor.start();
         }
 
-        void stop() {
-            if (state == CrawlState.RUNNING) {
-                state = CrawlState.STOPPING;
+        void requestStop() {
+            if (stopRequested.compareAndSet(false, true)) {
+                frontier.finishTaking();
+                sessions.stopping(id);
             }
-            stopRequested.set(true);
-            workers.shutdownNow();
-            log.info("Crawl stop requested");
         }
 
-        /**
-         * Waits for every worker to terminate, then finalizes the run state.
-         */
         private void supervise() {
-            RuntimeException failure = null;
-            workers.shutdown();
+            boolean interrupted = false;
             try {
                 if (!workers.awaitTermination(MAX_CRAWL_DURATION_MINUTES, TimeUnit.MINUTES)) {
-                    log.warn("Crawl exceeded {} minutes; forcing stop", MAX_CRAWL_DURATION_MINUTES);
-                    synchronized (lifecycleLock) {
-                        stop();
-                    }
-                    while (!workers.awaitTermination(FORCE_STOP_GRACE_SECONDS, TimeUnit.SECONDS)) {
-                        log.warn("Waiting for interrupted crawl workers to finish");
-                    }
+                    log.warn("Crawl session {} exceeded {} minutes; forcing stop", id, MAX_CRAWL_DURATION_MINUTES);
+                    stopRequested.set(true);
+                    frontier.finishTaking();
+                    workers.shutdownNow();
                 }
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                interrupted = true;
                 stopRequested.set(true);
                 workers.shutdownNow();
-            } catch (RuntimeException e) {
-                failure = e;
-                log.error("Crawl supervisor failed unexpectedly", e);
-                workers.shutdownNow();
+            }
+            while (!workers.isTerminated()) {
+                try {
+                    if (!workers.awaitTermination(FORCE_STOP_GRACE_SECONDS, TimeUnit.SECONDS)) {
+                        log.warn("Waiting for crawl session {} workers to finish", id);
+                    }
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    stopRequested.set(true);
+                    workers.shutdownNow();
+                }
             }
             synchronized (lifecycleLock) {
-                finishedAt = Instant.now();
-                state = failure != null
-                        ? CrawlState.FAILED
+                CrawlState state = failed.get() ? CrawlState.FAILED
                         : stopRequested.get() ? CrawlState.STOPPED : CrawlState.COMPLETED;
-                lastFinishedRun = this;
+                try {
+                    sessions.finish(id, state);
+                    log.info("Crawl session {} finished in state {}", id, state);
+                } catch (RuntimeException e) {
+                    log.error("Could not finalize crawl session {}; restart to recover its checkpoint", id, e);
+                    return;
+                }
                 activeRun = null;
+                indexing.crawlFinished();
             }
-            log.info("Crawl finished in state {}: crawled={}, failed={}, skippedByRobots={}",
-                    state, crawled.get(), failed.get(), robotsSkipped.get());
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         private void workerLoop() {
-            while (!stopRequested.get() && attempted.get() < maxPages) {
+            while (!stopRequested.get() && !failed.get() && !Thread.currentThread().isInterrupted()) {
                 Task task;
                 try {
                     task = frontier.take();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    break;
+                    return;
                 }
                 if (task == null) {
-                    break;
+                    return;
                 }
                 try {
-                    process(task);
+                    Result result = process(task);
+                    if (result != null) {
+                        settle(task, result);
+                    }
                 } catch (RuntimeException e) {
-                    failed.incrementAndGet();
-                    log.warn("Unexpected error while crawling {}", task.url(), e);
+                    failed.set(true);
+                    frontier.finishTaking();
+                    log.error("Crawl session {} could not checkpoint {}", id, task.url(), e);
                 } finally {
                     frontier.complete(task);
                 }
             }
         }
 
-        private void process(Task task) {
-            if (stopRequested.get() || attempted.get() >= maxPages) {
-                return;
+        private Result process(Task task) {
+            if (stopRequested.get() || failed.get()) {
+                return null;
             }
-            if (config.isRespectRobotsTxt() && !robotsTxtService.isAllowed(task.url())) {
-                robotsSkipped.incrementAndGet();
-                log.debug("robots.txt disallows {}", task.url());
-                return;
+            if (!canFetchHost(task.host())) {
+                log.debug("Skipping {} because its host is outside the selected scope or unsuitable", task.url());
+                return outcome(null, null);
             }
-            if (stopRequested.get() || Thread.currentThread().isInterrupted()) {
-                return;
+            long robotsDelay = 0L;
+            if (settings.respectRobotsTxt()) {
+                Decision decision = robotsTxtService.check(task.url(), this::canFetchHost,
+                        settings.userAgent(), settings.timeoutMs(), settings.domainSuffix());
+                if (!decision.allowed()) {
+                    return Thread.currentThread().isInterrupted() ? null
+                            : outcome(decision.outcome(), decision.httpStatus());
+                }
+                robotsDelay = decision.crawlDelayMs();
             }
-            // Claim a page-fetch budget slot atomically.
-            int previousAttempts = attempted.getAndUpdate(count -> count < maxPages ? count + 1 : count);
-            if (previousAttempts >= maxPages) {
-                return;
+            if (stopRequested.get() || failed.get() || Thread.currentThread().isInterrupted()) {
+                return null;
             }
-            if (previousAttempts + 1 == maxPages) {
+
+            long readyAt = deadlineAfter(Math.max(settings.delayMs(), robotsDelay));
+            long remaining = sessions.reserveFetch(id, task, readyAt);
+            if (remaining < 0) {
+                return null;
+            }
+            frontier.restoreCooldown(task.host(), readyAt);
+            if (remaining == 0) {
                 frontier.finishTaking();
             }
-
-            long robotsDelay = config.isRespectRobotsTxt() ? robotsTxtService.crawlDelayMs(task.url()) : 0L;
-            long delayMs = Math.max(config.getDelayMs(), robotsDelay);
-            frontier.fetched(task, boundedDelay(delayMs));
-
             try {
                 Connection.Response response = Jsoup.connect(task.url())
-                        .userAgent(config.getUserAgent())
-                        .timeout(config.getTimeoutMs())
+                        .userAgent(settings.userAgent())
+                        .timeout(settings.timeoutMs())
                         .ignoreHttpErrors(true)
                         .ignoreContentType(true)
                         .followRedirects(false)
                         .maxBodySize(MAX_BODY_SIZE_BYTES)
                         .execute();
-                handleResponse(task, response);
+                return handleResponse(task, response);
             } catch (IOException | IllegalArgumentException e) {
-                failed.incrementAndGet();
                 log.debug("Fetch failed for {}: {}", task.url(), e.getMessage());
+                return Thread.currentThread().isInterrupted() ? null : outcome(DomainOutcome.NETWORK_ERROR, null);
             }
         }
 
-        private void handleResponse(Task task, Connection.Response response) throws IOException {
+        private boolean canFetchHost(String host) {
+            return settings.policy().allows(host) && !inventory.isUnsuitable(id, host);
+        }
+
+        private Result handleResponse(Task task, Connection.Response response) throws IOException {
             int status = response.statusCode();
-            String contentType = response.contentType();
-            String mediaType = contentType == null ? "" : contentType.split(";", 2)[0].trim();
             if (REDIRECT_STATUSES.contains(status)) {
                 response.bodyStream().close();
-                enqueueRedirect(task, response.header("Location"));
-                return;
+                return redirect(task, status, response.header("Location"));
             }
             String retryAfter = response.header("Retry-After");
             if (status == 429 || (status == 503 && retryAfter != null)) {
                 response.bodyStream().close();
-                long delayMs = retryDelayMs(retryAfter);
-                frontier.deferAfterBackoff(task, boundedDelay(delayMs));
-                backedOff.incrementAndGet();
-                failed.incrementAndGet();
-                log.debug("Backing off {} after HTTP {} for {} ms", task.host(), status, delayMs);
-                return;
+                return new Result(DomainOutcome.RATE_LIMITED, status, List.of(), Set.of(),
+                        deadlineAfter(retryDelayMs(retryAfter)), null);
             }
-            if (status < 200 || status >= 300 || status == 206
-                    || (!mediaType.equalsIgnoreCase("text/html")
-                        && !mediaType.equalsIgnoreCase("application/xhtml+xml"))) {
+            if (status < 200 || status >= 300 || status == 206) {
                 response.bodyStream().close();
-                failed.incrementAndGet();
-                log.debug("Response skipped for {}: HTTP {}, media type {}", task.url(), status, mediaType);
-                return;
+                return outcome(DomainOutcome.HTTP_ERROR, status);
+            }
+            String contentType = response.contentType();
+            String mediaType = contentType == null ? "" : contentType.split(";", 2)[0].trim();
+            if (!mediaType.equalsIgnoreCase("text/html") && !mediaType.equalsIgnoreCase("application/xhtml+xml")) {
+                response.bodyStream().close();
+                return outcome(DomainOutcome.NON_HTML, status);
             }
 
             String rawHtml = response.readBody();
             if (response.isTruncated()) {
-                failed.incrementAndGet();
-                log.debug("Response exceeded body limit for {}", task.url());
-                return;
+                return outcome(DomainOutcome.TRUNCATED, status);
             }
             Document doc = response.parse();
-            crawled.incrementAndGet();
-            publish(task, rawHtml, status);
-            enqueueLinks(doc, task.depth());
-        }
-
-        private void enqueueRedirect(Task task, String location) {
-            Optional<String> target = urlFilter.normalizeAndFilter(location, task.url());
-            if (target.isEmpty() || task.redirects() >= MAX_REDIRECTS) {
-                failed.incrementAndGet();
-                log.debug("Redirect target rejected for {}: {}", task.url(), location);
-                return;
-            }
-            // Schedule the target like any other URL so scope, robots, pacing and deduplication all apply.
-            enqueue(new Task(target.get(), task.depth(), task.redirects() + 1));
-        }
-
-        /**
-         * Hands the fetched page to the document module when its implementation is registered.
-         */
-        private void publish(Task task, String rawHtml, int httpStatus) {
+            Set<String> hosts = new LinkedHashSet<>();
+            List<Task> links = collectLinks(doc, task.depth(), hosts);
             RawCrawledPage page = RawCrawledPage.builder()
                     .url(task.url())
                     .subdomain(task.host())
                     .rawHtml(rawHtml)
-                    .httpStatus(httpStatus)
+                    .httpStatus(status)
                     .crawledAt(Instant.now())
                     .build();
-            try {
-                DocumentService handler = documentService.getIfAvailable();
-                if (handler == null) {
-                    log.debug("No DocumentService implementation registered; skipping persistence for {}", task.url());
-                    return;
-                }
-                if (handler.saveOrUpdateFromCrawl(page) != null) {
-                    stored.incrementAndGet();
-                } else {
-                    contentSkipped.incrementAndGet();
-                    log.debug("No searchable content at {}", task.url());
-                }
-            } catch (RuntimeException e) {
-                persistenceFailed.incrementAndGet();
-                log.warn("Document module rejected {}: {}", task.url(), e.getMessage());
-            }
+            return new Result(DomainOutcome.HTML_UNASSESSED, status, links, hosts, 0L, page);
         }
 
-        private void enqueueLinks(Document doc, int currentDepth) {
-            if (currentDepth >= maxDepth) {
-                return;
+        private DomainOutcome publish(RawCrawledPage page) {
+            DocumentService handler = documentService.getIfAvailable();
+            if (handler == null) {
+                return DomainOutcome.HTML_UNASSESSED;
             }
+            return handler.saveOrUpdateFromCrawl(page) == null
+                    ? DomainOutcome.LOW_VALUE_HTML : DomainOutcome.USEFUL_HTML;
+        }
+
+        private Result redirect(Task task, int status, String location) {
+            Optional<String> target = normalize(location, task.url());
+            if (target.isEmpty()) {
+                return outcome(DomainOutcome.REDIRECT_REJECTED, status);
+            }
+            Task next = new Task(target.get(), task.depth(), task.redirects() + 1);
+            List<Task> allowed = task.redirects() < MAX_REDIRECTS && settings.policy().allows(next.host())
+                    ? List.of(next) : List.of();
+            DomainOutcome result = allowed.isEmpty() ? DomainOutcome.REDIRECT_REJECTED : DomainOutcome.REDIRECT;
+            return new Result(result, status, allowed, Set.of(next.host()), 0L, null);
+        }
+
+        private List<Task> collectLinks(Document doc, int depth, Set<String> hosts) {
+            Set<Task> links = new LinkedHashSet<>();
             for (Element link : doc.select("a[href]")) {
-                if (stopRequested.get()) {
-                    return;
-                }
-                String absolute = link.absUrl("href");
-                if (absolute.isEmpty()) {
-                    continue;
-                }
-                urlFilter.normalizeAndFilter(absolute, null)
-                        .ifPresent(url -> enqueue(new Task(url, currentDepth + 1, 0)));
+                normalize(link.absUrl("href"), null).ifPresent(url -> {
+                    Task next = new Task(url, depth + 1, 0);
+                    hosts.add(next.host());
+                    if (depth < settings.maxDepth() && settings.policy().allows(next.host())) {
+                        links.add(next);
+                    }
+                });
             }
+            return List.copyOf(links);
         }
 
-        private void enqueue(Task task) {
-            if (!stopRequested.get() && visited.add(task.url())) {
-                discovered.incrementAndGet();
-                frontier.offer(task);
-            }
+        private Optional<String> normalize(String url, String base) {
+            return urlFilter.normalizeAndFilter(url, base, settings.domainSuffix());
         }
 
+        private void settle(Task task, Result result) {
+            // Keep enqueue order the same as the committed discovery order.
+            synchronized (frontier) {
+                List<Task> queued;
+                try {
+                    queued = sessions.settle(id, task, result, settings.policy(), this::publish);
+                } catch (RuntimeException e) {
+                    if (result.page() != null) {
+                        try {
+                            sessions.recordPersistenceFailure(id);
+                        } catch (RuntimeException countFailure) {
+                            e.addSuppressed(countFailure);
+                        }
+                    }
+                    throw e;
+                }
+                if (result.retryAt() > 0) {
+                    frontier.restoreCooldown(task.host(), result.retryAt());
+                }
+                for (Task next : queued) {
+                    if (next.retriedAfterBackoff()) {
+                        frontier.offerRetry(next);
+                    } else {
+                        frontier.offer(next);
+                    }
+                }
+            }
+        }
     }
 }

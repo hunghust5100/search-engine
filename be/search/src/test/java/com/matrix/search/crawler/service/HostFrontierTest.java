@@ -20,7 +20,7 @@ class HostFrontierTest {
 
         assertThat(frontier.take()).isEqualTo(first);
         assertThat(frontier.take()).isEqualTo(library);
-        frontier.fetched(first, 60_000);
+        frontier.restoreCooldown(first.host(), System.currentTimeMillis() + 60_000);
         frontier.complete(first);
         frontier.complete(library);
         assertThat(frontier.take()).isEqualTo(news);

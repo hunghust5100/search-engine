@@ -54,6 +54,18 @@ public class CrawlerController {
         }
     }
 
+    @Operation(summary = "Resume the most recent crawl",
+            description = "Continues a stopped or interrupted crawl with its saved settings and frontier. "
+                    + "Returns 409 when no session can be resumed or a crawl is already running.")
+    @PostMapping("/resume")
+    public ResponseEntity<?> resume() {
+        try {
+            return ResponseEntity.accepted().body(crawlerService.resume());
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse.of(HttpStatus.CONFLICT, e.getMessage()));
+        }
+    }
+
     @Operation(summary = "Get crawl status",
             description = "Returns a live snapshot of the running crawl, or of the most recently finished run.")
     @GetMapping("/status")

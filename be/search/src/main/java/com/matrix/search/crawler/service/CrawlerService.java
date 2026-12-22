@@ -18,6 +18,11 @@ public interface CrawlerService {
     CrawlStatusResponse start(CrawlStartRequest request);
 
     /**
+     * Resumes the most recent stopped or interrupted session with its original settings.
+     */
+    CrawlStatusResponse resume();
+
+    /**
      * Requests the running crawl to stop; workers finish their current fetches.
      *
      * @throws IllegalStateException when no crawl is running

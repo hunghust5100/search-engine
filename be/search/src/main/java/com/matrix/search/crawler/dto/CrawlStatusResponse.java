@@ -14,11 +14,15 @@ import java.util.List;
 @Builder
 public class CrawlStatusResponse {
 
+    private String runId;
+    private boolean resumable;
     private CrawlState state;
     private Instant startedAt;
     private Instant finishedAt;
 
     private List<String> seedUrls;
+    private List<String> allowedHosts;
+    private List<String> blockedHosts;
     private int maxPages;
     private int maxDepth;
     private int threads;
@@ -33,6 +37,7 @@ public class CrawlStatusResponse {
     private long urlsDiscovered;
     private long urlsQueued;
     private long urlsSkippedRobots;
+    private long urlsSkippedUnsuitable;
 
     private String message;
 }

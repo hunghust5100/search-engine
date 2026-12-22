@@ -14,6 +14,8 @@ import java.util.concurrent.TimeUnit;
  */
 final class HostFrontier {
 
+    private static final long MAX_COOLDOWN_WAIT_MS = TimeUnit.HOURS.toMillis(24);
+
     record Task(String url, String host, int depth, int redirects, boolean retriedAfterBackoff) {
         Task(String url, int depth, int redirects) {
             this(url, URI.create(url).getHost(), depth, redirects, false);
@@ -67,20 +69,18 @@ final class HostFrontier {
         return null;
     }
 
-    synchronized void fetched(Task task, long delayMs) {
-        hosts.get(task.host()).nextFetchAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs);
+    synchronized void restoreCooldown(String hostName, long readyAt) {
+        HostQueue host = hosts.computeIfAbsent(hostName, ignored -> new HostQueue());
+        long delayMs = Math.max(0L, readyAt - System.currentTimeMillis());
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(delayMs, MAX_COOLDOWN_WAIT_MS));
+        if (deadline - host.nextFetchAt > 0) {
+            host.nextFetchAt = deadline;
+        }
     }
 
-    synchronized void deferAfterBackoff(Task task, long delayMs) {
-        HostQueue host = hosts.get(task.host());
-        long resumeAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs);
-        if (resumeAt - host.nextFetchAt > 0) {
-            host.nextFetchAt = resumeAt;
-        }
-        if (!budgetExhausted && !task.retriedAfterBackoff()) {
-            host.tasks.addFirst(new Task(task.url(), task.host(), task.depth(), task.redirects(), true));
-            queued++;
-        }
+    synchronized void offerRetry(Task task) {
+        hosts.get(task.host()).tasks.addFirst(task);
+        queued++;
     }
 
     synchronized void complete(Task task) {
