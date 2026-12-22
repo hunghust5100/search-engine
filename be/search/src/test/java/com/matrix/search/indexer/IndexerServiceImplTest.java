@@ -73,7 +73,7 @@ class IndexerServiceImplTest {
                 assertEquals(2, reader.numDocs());
             }
             return null;
-        }).when(documentService).markIndexed(List.of(1L, 2L));
+        }).when(documentService).markIndexed(List.of(first, second));
 
         indexer.indexBatch(List.of(first, second));
 
@@ -96,7 +96,7 @@ class IndexerServiceImplTest {
             assertEquals("", empty.get(LuceneFields.DESCRIPTION));
             assertEquals("", empty.get(LuceneFields.CONTENT));
         }
-        verify(documentService).markIndexed(List.of(1L, 2L));
+        verify(documentService).markIndexed(List.of(first, second));
     }
 
     @Test
@@ -117,7 +117,8 @@ class IndexerServiceImplTest {
         indexer.indexDocument(page(1, "Cũ"));
         WebDocument current = page(2, "Mới");
         current.setIndexed(true);
-        when(documentService.findAllDocuments()).thenReturn(List.of(current, page(3, "Tuyển sinh")));
+        List<WebDocument> snapshots = List.of(current, page(3, "Tuyển sinh"));
+        when(documentService.findAllDocuments()).thenReturn(snapshots);
 
         assertEquals(2, indexer.reindexAll());
 
@@ -127,7 +128,7 @@ class IndexerServiceImplTest {
             assertEquals(0, searcher.count(term(LuceneFields.ID, "1")));
             assertEquals("Mới", findOne(searcher, LuceneFields.ID, "2").get(LuceneFields.CONTENT));
         }
-        verify(documentService).markIndexed(List.of(2L, 3L));
+        verify(documentService).markIndexed(snapshots);
     }
 
     @Test

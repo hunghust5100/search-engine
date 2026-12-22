@@ -25,7 +25,7 @@ import java.util.Set;
 /**
  * Implementation of {@link DocumentService}.
  * Cleans HTML using Jsoup, hashes clean content with SHA-256 for deduplication,
- * and manages persistence of {@link WebDocument} with H2 DB.
+ * and persists {@link WebDocument} entities.
  */
 @Service
 @RequiredArgsConstructor
@@ -135,12 +135,10 @@ public class DocumentServiceImpl implements DocumentService {
 
     @Override
     @Transactional
-    public void markIndexed(List<Long> documentIds) {
-        if (documentIds == null || documentIds.isEmpty()) {
-            return;
+    public void markIndexed(List<WebDocument> snapshots) {
+        for (WebDocument snapshot : snapshots) {
+            repository.markIndexedIfCurrent(snapshot.getId(), snapshot.getUpdatedAt());
         }
-        int updated = repository.markIndexedByIds(documentIds, Instant.now());
-        log.info("Marked {} documents as indexed in H2 DB", updated);
     }
 
     @Transactional(readOnly = true)

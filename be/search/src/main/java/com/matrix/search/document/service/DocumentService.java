@@ -31,5 +31,5 @@ public interface DocumentService {
     /**
      * Mark documents as indexed after Lucene commit succeeds.
      */
-    void markIndexed(List<Long> documentIds);
+    void markIndexed(List<WebDocument> snapshots);
 }

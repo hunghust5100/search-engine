@@ -17,7 +17,6 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -50,7 +49,6 @@ public class IndexerServiceImpl implements IndexerService {
     }
 
     private int writeIndex(List<WebDocument> documents, OpenMode openMode, DocumentService service) {
-        List<Long> indexedIds = new ArrayList<>(documents.size());
         // Closing a writer without a commit rolls back the batch, including a full rebuild.
         IndexWriterConfig config = new IndexWriterConfig(vietnameseAnalyzer)
                 .setOpenMode(openMode)
@@ -59,16 +57,15 @@ public class IndexerServiceImpl implements IndexerService {
             for (WebDocument source : documents) {
                 Document document = LuceneDocumentMapper.toLuceneDocument(source);
                 writer.updateDocument(new Term(LuceneFields.ID, document.get(LuceneFields.ID)), document);
-                indexedIds.add(source.getId());
             }
             writer.commit();
         } catch (IOException ex) {
             throw new UncheckedIOException("Could not write the Lucene index", ex);
         }
 
-        if (service != null && !indexedIds.isEmpty()) {
-            service.markIndexed(indexedIds);
+        if (service != null && !documents.isEmpty()) {
+            service.markIndexed(documents);
         }
-        return indexedIds.size();
+        return documents.size();
     }
 }

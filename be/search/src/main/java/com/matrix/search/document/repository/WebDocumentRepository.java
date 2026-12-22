@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Spring Data JPA repository for persisting and querying {@link WebDocument} entities in H2 DB.
+ * Spring Data JPA repository for persisting and querying {@link WebDocument} entities.
  */
 @Repository
 public interface WebDocumentRepository extends JpaRepository<WebDocument, Long> {
@@ -54,9 +54,9 @@ public interface WebDocumentRepository extends JpaRepository<WebDocument, Long> 
     long countByIndexedTrue();
 
     /**
-     * Mark a batch of documents as indexed with current timestamp.
+     * A newer crawl may have replaced this snapshot while Lucene was writing it.
      */
     @Modifying
-    @Query("UPDATE WebDocument w SET w.indexed = true, w.updatedAt = :now WHERE w.id IN :ids")
-    int markIndexedByIds(@Param("ids") List<Long> ids, @Param("now") Instant now);
+    @Query("UPDATE WebDocument w SET w.indexed = true WHERE w.id = :id AND w.updatedAt = :version AND w.indexed = false")
+    int markIndexedIfCurrent(@Param("id") Long id, @Param("version") Instant version);
 }

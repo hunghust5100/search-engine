@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -228,11 +227,10 @@ class DocumentServiceImplTest {
 
     @Test
     void markIndexedUpdatesFlagUsingRepository() {
-        documentService.markIndexed(List.of(1L, 2L, 3L));
-        verify(repository).markIndexedByIds(eq(List.of(1L, 2L, 3L)), any(Instant.class));
-
-        // null or empty list does nothing
-        documentService.markIndexed(null);
+        Instant version = Instant.now();
+        WebDocument snapshot = WebDocument.builder().id(1L).updatedAt(version).build();
+        documentService.markIndexed(List.of(snapshot));
+        verify(repository).markIndexedIfCurrent(1L, version);
         documentService.markIndexed(List.of());
     }
 }
