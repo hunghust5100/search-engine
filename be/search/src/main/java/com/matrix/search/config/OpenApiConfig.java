@@ -15,7 +15,7 @@ public class OpenApiConfig {
     public OpenAPI hustSearchOpenApi() {
         return new OpenAPI()
                 .info(new Info()
-                        .title("HUST Search Engine API")
+                        .title("Matrix Search API")
                         .description("API crawl, đánh chỉ mục và tìm kiếm tài liệu từ hust.edu.vn")
                         .version("0.0.1-SNAPSHOT"));
     }

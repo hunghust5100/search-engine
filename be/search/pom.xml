@@ -131,8 +131,9 @@
 				<directory>${project.basedir}/../../fe</directory>
 				<targetPath>static</targetPath>
 				<includes>
-					<include>autocomplete.js</include>
-					<include>autocomplete.css</include>
+					<include>*.html</include>
+					<include>*.js</include>
+					<include>*.css</include>
 				</includes>
 			</resource>
 		</resources>
