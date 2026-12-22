@@ -23,7 +23,7 @@ class CrawlSnapshotExporterTest {
         Path directory = root.resolve("snapshots");
         Path backup = directory.resolve("hust_search.sqlite");
         Path csv = directory.resolve("documents.csv");
-        var exporter = new CrawlSnapshotExporter(url, directory);
+        var exporter = new CrawlSnapshotExporter(url, directory.toString());
         try (var live = DriverManager.getConnection(url); var sql = live.createStatement()) {
             try (var mode = sql.executeQuery("PRAGMA journal_mode=WAL")) {
                 assertThat(mode.next()).isTrue();
@@ -61,7 +61,7 @@ class CrawlSnapshotExporterTest {
     @Test
     void neverReplacesTheActiveDatabase() throws Exception {
         Path active = Files.createFile(root.resolve("hust_search.sqlite"));
-        var exporter = new CrawlSnapshotExporter("jdbc:sqlite:" + active, root);
+        var exporter = new CrawlSnapshotExporter("jdbc:sqlite:" + active, root.toString());
         assertThatThrownBy(exporter::export).isInstanceOf(IOException.class)
                 .hasMessageContaining("Invalid snapshot destination");
     }

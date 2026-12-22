@@ -20,10 +20,11 @@ public class CrawlSnapshotExporter {
     private final Path directory;
 
     public CrawlSnapshotExporter(@Value("${spring.datasource.url}") String url,
-                                 @Value("${app.search.crawler.snapshot-dir:../data/snapshots}") Path directory)
+                                 @Value("${app.search.crawler.snapshot-dir:../data/snapshots}") String directory)
             throws IOException {
         this.database = SqliteOwnerLock.databasePath(url);
-        this.directory = directory.toAbsolutePath().normalize();
+        // Resolve against the working directory without Spring's servlet resource lookup.
+        this.directory = Path.of(directory).toAbsolutePath().normalize();
     }
 
     public void export() throws IOException, SQLException {
