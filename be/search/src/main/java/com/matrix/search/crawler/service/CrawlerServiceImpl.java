@@ -48,7 +48,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 public class CrawlerServiceImpl implements CrawlerService {
 
-    private static final long MAX_CRAWL_DURATION_MINUTES = 120;
     private static final long FORCE_STOP_GRACE_SECONDS = 30;
     private static final int MAX_BODY_SIZE_BYTES = 5 * 1024 * 1024;
     private static final int MAX_THREADS = 64;
@@ -288,8 +287,9 @@ public class CrawlerServiceImpl implements CrawlerService {
         private void supervise() {
             boolean interrupted = false;
             try {
-                if (!workers.awaitTermination(MAX_CRAWL_DURATION_MINUTES, TimeUnit.MINUTES)) {
-                    log.warn("Crawl session {} exceeded {} minutes; forcing stop", id, MAX_CRAWL_DURATION_MINUTES);
+                long durationMinutes = config.getMaxDurationMinutes();
+                if (!workers.awaitTermination(durationMinutes, TimeUnit.MINUTES)) {
+                    log.warn("Crawl session {} reached the {} minute limit", id, durationMinutes);
                     stopRequested.set(true);
                     frontier.finishTaking();
                     workers.shutdownNow();

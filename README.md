@@ -90,7 +90,9 @@ The crawler collects HTML pages from `hust.edu.vn` and its subdomains (`*.hust.e
 | `GET`  | `/api/crawler/status`| Live snapshot of the running crawl, or of the most recent run       |
 | `GET`  | `/api/crawler/domains` | List discovered hosts, availability and suitability observations |
 
-Example request body for `POST /api/crawler/start` (every field is optional and falls back to `app.search.crawler` configuration):
+Send `{}` to `POST /api/crawler/start` or leave the crawler panel fields blank to use the server defaults. A new crawl starts at the HUST root and follows eligible links until the queue empties or a limit is reached. The time limit applies separately to each start or resume. If it expires with work and budget remaining, choose **Tiếp tục** to continue. A completed run that spent its entire fetch budget requires a new start.
+
+For a smaller run limited to two hosts, use this example request body. Omitted fields inherit the server configuration.
 
 ```json
 {
@@ -142,8 +144,9 @@ The crawler evaluates the fraction of assessed HTML pages that yielded searchabl
 | `blocked-hosts`              | `[]`                   | Skip these exact hosts |
 | `minimum-quality-samples`    | `5`                    | Number of content samples before evaluating a host |
 | `minimum-useful-ratio`       | `0.20`                 | Minimum fraction of samples yielding searchable documents |
-| `max-pages`                  | `500`                  | Page budget per run                                  |
-| `max-depth`                  | `4`                    | Maximum link-follow depth (0 = seed pages only)     |
+| `max-pages`                  | `50000`                | Fetch attempts per run, including redirects and retries |
+| `max-depth`                  | `20`                   | Maximum link-follow depth (0 = seed pages only)     |
+| `max-duration-minutes`       | `1440`                 | Time limit per start or resume (24 hours)           |
 | `threads`                    | `8`                    | Worker threads per run                              |
 | `respect-robots-txt`         | `true`                 | Honor robots.txt rules                               |
 | `delay-ms`                   | `300`                  | Minimum interval between two fetches of one host     |

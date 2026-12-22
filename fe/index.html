@@ -99,11 +99,11 @@
                     <div class="form-row-2">
                         <div class="form-group">
                             <label for="maxPagesInput">Max Pages</label>
-                            <input type="number" id="maxPagesInput" value="50" min="1" max="5000">
+                            <input type="number" id="maxPagesInput" placeholder="Mặc định" min="1" max="2147483647">
                         </div>
                         <div class="form-group">
                             <label for="maxDepthInput">Max Depth</label>
-                            <input type="number" id="maxDepthInput" value="2" min="0" max="10">
+                            <input type="number" id="maxDepthInput" placeholder="Mặc định" min="0" max="2147483647">
                         </div>
                     </div>
                     <details class="crawler-host-settings">
@@ -416,14 +416,17 @@
             statDiscovered.textContent = s.urlsDiscovered ?? 0;
             statQueued.textContent = s.urlsQueued ?? 0;
             resumeCrawlBtn.disabled = !s.resumable;
-            crawlMessage.textContent = s.message || '';
+            const limits = s.runId ? ` · ${s.pageFetchAttempts}/${s.maxPages} lượt tải · Độ sâu tối đa ${s.maxDepth}` : '';
+            crawlMessage.textContent = (s.message || '') + limits;
         }
 
         document.getElementById('startCrawlBtn').addEventListener('click', async () => {
             const seed = document.getElementById('seedUrlInput').value.trim();
-            const maxPages = parseInt(document.getElementById('maxPagesInput').value, 10) || 50;
-            const depth = parseInt(document.getElementById('maxDepthInput').value, 10);
-            const maxDepth = Number.isNaN(depth) ? 2 : depth;
+            const pages = document.getElementById('maxPagesInput');
+            const depth = document.getElementById('maxDepthInput');
+            if (!pages.reportValidity() || !depth.reportValidity()) return;
+            const maxPages = pages.value === '' ? undefined : pages.valueAsNumber;
+            const maxDepth = depth.value === '' ? undefined : depth.valueAsNumber;
 
             try {
                 const res = await fetch(`${getBaseUrl()}/api/crawler/start`, {

@@ -20,7 +20,7 @@ public class CrawlStartRequest {
     /** Seed URLs to start crawling from. Must belong to the allowed domain suffix. */
     private List<String> seedUrls;
 
-    /** Maximum number of pages to fetch in this run. */
+    /** Maximum page fetch attempts in this run, including redirects and retries. */
     private Integer maxPages;
 
     /** Maximum link-follow depth (0 = seed pages only). */

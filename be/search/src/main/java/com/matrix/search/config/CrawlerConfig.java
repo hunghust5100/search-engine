@@ -21,11 +21,19 @@ public class CrawlerConfig {
     private List<String> blockedHosts = new ArrayList<>();
     private int minimumQualitySamples = 5;
     private double minimumUsefulRatio = 0.20;
-    private int maxPages = 500;
-    private int maxDepth = 4;
+    private int maxPages = 50_000;
+    private int maxDepth = 20;
+    private long maxDurationMinutes = 1_440;
     private int threads = 8;
     private boolean respectRobotsTxt = true;
     private long delayMs = 300;
     private int timeoutMs = 10000;
     private String userAgent = "HustSearchBot/1.0";
+
+    public void setMaxDurationMinutes(long maxDurationMinutes) {
+        if (maxDurationMinutes < 1) {
+            throw new IllegalArgumentException("max-duration-minutes must be positive.");
+        }
+        this.maxDurationMinutes = maxDurationMinutes;
+    }
 }
