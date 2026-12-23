@@ -1,0 +1,516 @@
+MATRIX SEARCH | HỆ THỐNG TÌM KIẾM WEBSITE HUST
+===============================================
+
+1. DỰ ÁN DÙNG MÔ HÌNH GÌ?
+
+Dự án dùng tìm kiếm toàn văn theo từ khóa (lexical full-text search).
+Apache Lucene 10.6.0 lưu chỉ mục đảo để tìm nhanh các trang chứa từ cần
+tìm. BM25 chấm điểm mức độ liên quan của từng trang. Khi tính điểm,
+dự án ưu tiên tiêu đề, sau đó đến mô tả và nội dung. VnCoreNLP giúp
+tách từ tiếng Việt. Mỗi trường có thêm một bản bỏ dấu để người dùng
+có thể gõ “tri tue nhan tao” mà vẫn tìm thấy “trí tuệ nhân tạo”.
+
+Nếu chỉ nhớ một điều, hãy phân biệt ba câu hỏi sau.
+
+  Trang nào đủ điều kiện?   Các từ, cụm từ, toán tử và bộ lọc quyết định.
+  Trang nào đứng trước?     Điểm BM25 kết hợp trọng số từng trường.
+  Vì sao thấy đoạn trích?   Highlighter tìm đoạn khớp sau khi đã xếp hạng.
+
+Luồng hiện tại không dùng embedding, tìm kiếm vector, LLM hay PageRank.
+Vì vậy, hai cách diễn đạt cùng nghĩa nhưng không có từ khóa chung có thể
+bỏ lỡ nhau. Ví dụ, gõ “AI” không tự mở rộng thành “trí tuệ nhân tạo”.
+
+
+2. TỪ LÚC GÕ ĐẾN LÚC THẤY KẾT QUẢ — THEO DÕI MỘT YÊU CẦU
+
+Giả sử bạn nhập tri tue nhan tao, chọn tên miền soict.hust.edu.vn,
+giữ mặc định 10 kết quả mỗi trang rồi nhấn Enter.
+
+Trước khi bạn gõ, hệ thống đã làm gì?
+-------------------------------------
+Giả sử hệ thống đã thu thập và lập chỉ mục cho hai trang mẫu trong
+hàm indexSampleDocuments() của SearchServiceAndControllerTest.
+
+  A  ts.hust.edu.vn       Thông tin tuyển sinh Đại học Bách khoa Hà Nội
+  B  soict.hust.edu.vn    Nghiên cứu Trí tuệ nhân tạo tại Trường CNTT&TT
+
+  Website → Crawler → Làm sạch HTML → SQLite → Indexer → Chỉ mục Lucene
+
+Indexer đã dùng bộ phân tích tiếng Việt để tạo các mục tra cứu. Ví dụ
+ở trường tiêu đề bỏ dấu, Lucene đã biết “tri” xuất hiện trong B. Nó
+cũng lưu tiêu đề gốc của B để lát nữa trả về cho giao diện.
+
+Đây là công việc chuẩn bị dữ liệu, có thể chạy nền khi bạn tìm kiếm.
+Mỗi lần nhấn Enter, hệ thống dùng phiên bản chỉ mục đã ghi thành công
+gần nhất tại lúc mở đọc. Bạn không phải chờ crawler tải lại trang B.
+
+Sơ đồ một lượt tìm
+-------------------
+  TRÌNH DUYỆT                          BACKEND SPRING BOOT
+  Gõ chữ → gợi ý tại chỗ
+  Nhấn Enter → URL của trang
+               → fe/app.js
+                  ├─ GET /api/index/status → Đọc trạng thái từ SQLite
+                  │  ← Hiện thông báo nếu có tài liệu chờ
+                  │
+                  └─ GET /api/search → SearchController
+                                           ↓ SearchRequest
+                                       SearchServiceImpl
+                                           ↓
+                                       Phân tích câu tìm kiếm
+                                           ↓
+                                       Thêm điều kiện tên miền
+                                           ↓
+                                       Lucene tra chỉ mục, tính BM25
+                                           ↓
+                                       Chọn trang, đọc dữ liệu, tô sáng
+                                           ↓
+                                       Kiểm tra gợi ý chính tả
+                                           ↓ SearchResponse
+  Hiển thị từng kết quả ← JSON ←────── SearchController
+
+Hai yêu cầu HTTP trên chạy độc lập. Nếu kiểm tra trạng thái thất bại,
+giao diện vẫn có thể hiển thị kết quả. Chỉ nhánh /api/search trả về
+danh sách trang web được xếp hạng.
+
+Bước 1. Đang gõ chữ — fe/autocomplete.js
+-----------------------------------------
+Mỗi khi nội dung ô nhập thay đổi, JavaScript so phần vừa gõ với danh
+sách cụm từ viết sẵn trong trình duyệt. Ví dụ gõ “hoc” có thể thấy
+“học phí”, “học phần”, “học bổng”. Nếu gõ “tri tue nhan tao” mà không
+thấy gợi ý, bạn vẫn tìm được trang B. Lúc này chưa gọi API tìm kiếm.
+
+Bước 2. Nhấn Enter — fe/index.html và fe/app.js
+------------------------------------------------
+Form searchForm gửi các giá trị q, subdomain và size lên URL của trang
+bằng cơ chế gửi form mặc định của trình duyệt. Sau khi trang tải lại,
+app.js đọc location.search. Hàm init() gọi search(). Vì đây là lần tìm
+mới, URL chưa có page nên JavaScript dùng page=0.
+
+search() tạo dữ liệu yêu cầu, rồi hàm api() dùng fetch để gọi backend.
+Đây là yêu cầu tìm kiếm bạn sẽ thấy trong thẻ Network của trình duyệt.
+
+  GET /api/search?q=tri+tue+nhan+tao&subdomain=soict.hust.edu.vn&page=0&size=10
+
+Dấu + ở URL trên biểu diễn khoảng trắng. Nếu q dài hơn 500 ký tự,
+app.js gửi POST /api/search với cùng các giá trị trong phần thân JSON.
+
+Bước 3. Nhận yêu cầu — SearchController.java
+---------------------------------------------
+Spring chuyển các tham số HTTP thành đối số cho hàm search(). Controller
+gom chúng vào một đối tượng Java tên SearchRequest. Hãy hình dung đây
+là một phiếu yêu cầu gồm bốn ô.
+
+  q          = "tri tue nhan tao"     Nội dung cần tìm
+  subdomain  = "soict.hust.edu.vn"   Chỉ lấy trang thuộc host này
+  page       = 0                     Lấy trang đầu
+  size       = 10                    Lấy tối đa 10 kết quả
+
+Với POST, Spring đọc JSON thành SearchRequest. Cả hai đường đều đi qua
+executeSearch(request) rồi gọi searchService.search(request).
+SearchService là giao diện Java khai báo chức năng tìm kiếm. Spring
+cung cấp đối tượng SearchServiceImpl để thực sự chạy chức năng đó.
+Đây là lời gọi hàm trong cùng backend, không có thêm yêu cầu HTTP.
+
+Bước 4. Kiểm tra đầu vào — SearchServiceImpl.search()
+------------------------------------------------------
+Hàm này điều phối tất cả các bước còn lại ở backend. Đầu tiên nó bấm
+giờ, bỏ khoảng trắng hai đầu, chuyển tên miền về chữ thường và kiểm tra
+page, size. Nếu page âm hoặc size ngoài 1–100, controller trả HTTP 400.
+Nếu q trống hoặc chưa có chỉ mục, dịch vụ trả danh sách rỗng. Ví dụ
+đang xét hợp lệ nên đi tiếp.
+
+Bước 5. Biến chuỗi người dùng gõ thành điều kiện tìm — buildTextQuery()
+-----------------------------------------------------------------------
+Đến đây q vẫn chỉ là chuỗi ký tự. Lucene cần biết tìm ở trường nào,
+so khớp đơn vị nào và ưu tiên trường nào. Hai thành phần phối hợp như sau.
+
+  MultiFieldQueryParser đọc cú pháp như AND, OR, dấu ngoặc kép và tạo
+  điều kiện cho các trường tiêu đề, mô tả, nội dung cùng ba bản bỏ dấu.
+
+  VietnameseAnalyzer phân tích phần văn bản cho từng trường. Nó dùng
+  VnCoreNLP để tách từ, chuyển chữ thường và áp dụng quy tắc của trường.
+  Tại các trường bỏ dấu, ví dụ này cho [tri] [tue] [nhan] [tao].
+
+Trang B có chữ “Trí tuệ nhân tạo”. Lúc lập chỉ mục, các trường bỏ dấu
+của B cũng đã được phân tích thành các tiếng tương ứng. Đó là lý do
+hai bên khớp nhau dù người dùng gõ không dấu.
+
+Đầu ra của bước này là textQuery, một đối tượng mô tả điều kiện tìm.
+Đến đây vẫn chưa có trang kết quả nào. Cũng không có bước tự thêm dấu
+vào câu hỏi rồi mới tìm.
+
+Bước 6. Thêm bộ lọc — applySubdomainFilter()
+---------------------------------------------
+Dịch vụ ghép textQuery và tên miền thành finalQuery. Có thể đọc bằng lời
+
+  MUST     Trang phải khớp điều kiện văn bản ở bước 5.
+  FILTER   Trang phải có subdomain đúng bằng soict.hust.edu.vn.
+
+FILTER chỉ quyết định giữ hay loại. Nếu bạn để trống ô tên miền,
+finalQuery chính là textQuery. Điều kiện lọc được đưa vào truy vấn
+trước khi lấy 10 kết quả đầu nên không làm mất chỗ của trang hợp lệ.
+
+Bước 7. Thực sự tìm và xếp hạng — IndexSearcher.search()
+----------------------------------------------------------
+Đây là chỗ backend bắt đầu lấy kết quả từ Lucene.
+
+  DirectoryReader.open(directory)   Mở bản chỉ mục đã lưu để đọc.
+  new IndexSearcher(reader)         Tạo đối tượng tìm trên bản đó.
+  setSimilarity(...)                Chọn BM25 với k1=1.2 và b=0.75.
+  searcher.search(finalQuery, 10)   Tìm tối đa 10 kết quả tốt nhất.
+
+Lucene tra danh sách tài liệu chứa từng token, áp dụng điều kiện tìm và
+lọc, rồi xếp hạng theo điểm. Trong hai trang mẫu, B khớp cả nội dung lẫn
+tên miền. A bị loại. Nếu đổi bộ lọc thành ts.hust.edu.vn thì B bị loại
+vì sai tên miền và A vẫn không khớp văn bản. Kết quả lúc đó là 0.
+
+Đầu ra có tên TopDocs. Nó cho biết tổng số khớp được báo và danh sách
+ScoreDoc. Mỗi ScoreDoc cho biết mã nội bộ Lucene và điểm của một kết
+quả. Mã này dùng để đọc tài liệu từ cùng reader, có thể khác id trong
+SQLite. Tại đây giao diện vẫn chưa có tiêu đề hay đoạn trích để hiện.
+
+Bước 8. Biến mã và điểm thành kết quả đọc được — toSearchHitDto()
+------------------------------------------------------------------
+Backend chọn các ScoreDoc thuộc trang yêu cầu. Với mỗi mã, nó gọi
+storedFields.document(scoreDoc.doc) để đọc URL, tiêu đề, mô tả, nội dung
+và thời điểm thu thập từ Lucene. Không cần truy vấn SQLite cho từng trang.
+
+buildSnippet() dùng Highlighter tìm đoạn có từ khớp, ưu tiên thân bài.
+Nó đánh dấu phần khớp bằng thẻ <mark> trên văn bản gốc có dấu. Backend
+gom các thông tin này và điểm thành SearchHitDto, tức dữ liệu cho một
+thẻ kết quả trên màn hình. Danh sách các thẻ được đặt tên là hits.
+
+Bước 9. Đóng gói phản hồi — SearchResponse
+-------------------------------------------
+Sau khi đã có hits, spellChecker.suggest(rawQuery, reader) kiểm tra xem
+có nên đề xuất cách viết khác hay không. Gợi ý được đặt vào suggestedQuery.
+Nó không thay đổi danh sách đã xếp hạng. Controller trả SearchResponse
+và Spring chuyển đối tượng Java thành JSON gửi về trình duyệt.
+
+Ví dụ JSON rút gọn, chỉ giữ một số trường để thấy dữ liệu đi đâu
+
+  {
+    "query": "tri tue nhan tao",
+    "subdomain": "soict.hust.edu.vn",
+    "page": 0,
+    "size": 10,
+    "totalHits": 1,
+    "hits": [
+      {
+        "title": "Nghiên cứu Trí tuệ nhân tạo tại Trường CNTT&TT",
+        "url": "https://soict.hust.edu.vn/ai-research"
+      }
+    ]
+  }
+
+Bước 10. Hiện lên màn hình — fe/app.js
+---------------------------------------
+api() đọc JSON. search() dùng totalHits và tookMs cho dòng thống kê,
+gọi result(hit) để tạo từng thẻ và paginate() để tạo nút chuyển trang.
+Tiêu đề trở thành liên kết đến hit.url. Đoạn hit.snippet được tô sáng.
+Bạn có thể mở “Thông tin kết quả” để xem điểm BM25 của trang B.
+
+Bấm trang tiếp theo sẽ gửi yêu cầu tìm mới với page tăng lên. Bấm gợi ý
+sửa chính tả sẽ gửi yêu cầu mới với q đã sửa và page quay về 0.
+
+Cách quan sát luồng này khi chạy dự án
+---------------------------------------
+  1) Mở giao diện, nhấn F12, chọn Network, chọn Fetch/XHR.
+  2) Gõ vài chữ. Quan sát khi chưa nhấn Enter và sau khi nhấn Enter.
+  3) Chọn yêu cầu search, xem Payload để thấy q, subdomain, page, size.
+     Xem Response để đối chiếu hits[0].title với tiêu đề đầu trên UI
+     nếu có kết quả. Dữ liệu thực tế có thể khác hai trang mẫu.
+  4) Nếu dùng debugger Java, đặt điểm dừng tại ba vị trí sau trong
+     SearchServiceImpl.java rồi gửi lại truy vấn.
+
+       buildTextQuery(rawQuery)       Xem chuỗi đầu vào và textQuery.
+       searcher.search(...)           Xem finalQuery, topN và TopDocs.
+       return response                Xem hits trước khi chuyển sang JSON.
+
+     Dùng Step Over để chạy xong mỗi lệnh rồi xem giá trị trả về.
+     Khi dừng lâu, giao diện có thể báo hết thời gian chờ sau 30 giây.
+
+Đọc tiếp mục 3–4 nếu muốn hiểu dữ liệu đã được chuẩn bị ra sao, mục 5–6
+nếu muốn biết trang nào được chọn và vì sao trang đó đứng trước.
+
+
+3. DỮ LIỆU ĐƯỢC CHUẨN BỊ NHƯ THẾ NÀO?
+
+Crawler mặc định bắt đầu từ https://hust.edu.vn, giới hạn theo miền
+hust.edu.vn và các quy tắc thu thập. HtmlCleaner dùng Jsoup để trích
+tiêu đề, mô tả, nội dung chính và loại phần nhiễu. DocumentServiceImpl
+lưu WebDocument vào bảng web_documents trong SQLite.
+
+Khi gặp lại cùng URL, hệ thống so sánh SHA-256 của nội dung đã làm sạch.
+Trang mới hoặc nội dung thay đổi được đánh dấu indexed=false để chờ xử lý.
+Nếu phần nội dung này không đổi, cờ indexed được giữ nguyên. Vì vậy,
+thay đổi riêng ở tiêu đề hoặc mô tả có thể chưa được phản ánh khi tìm.
+
+IndexingCoordinator kiểm tra khi ứng dụng sẵn sàng, sau đó mặc định chờ
+10 giây giữa các lần kiểm tra. Mỗi lô có tối đa 100 tài liệu. Một lần
+xử lý có thể chạy nhiều lô. IndexerServiceImpl cập nhật theo id, commit
+lô vào Lucene rồi mới đánh dấu đã lập chỉ mục nếu phiên bản vẫn còn
+hiện hành. Vì vậy, trang vừa có trong SQLite có thể chưa tìm thấy ngay.
+
+Các đường dẫn mặc định khi chạy backend từ be/search
+
+  be/data/db/hust_search.sqlite    Kho tài liệu đang dùng
+  be/data/lucene-index/            Chỉ mục mà API tìm kiếm đọc
+  be/data/snapshots/               Bản sao dữ liệu phục vụ khôi phục
+
+Chỉ mục đảo (inverted index) giống phần tra cứu cuối sách. Thay vì
+đọc từng trang để dò từ, hệ thống lưu danh sách tài liệu theo từng
+từ trong từng trường. Ví dụ minh họa cho title_folded của A và B
+
+  tuyen  → A
+  sinh   → A
+  tri    → B
+  tue    → B
+  nhan   → B
+  tao    → B
+
+Lucene còn lưu thông tin như số lần xuất hiện và vị trí token. Tần suất
+giúp chấm điểm. Vị trí giúp kiểm tra cụm từ có đúng thứ tự hay không.
+
+
+4. TẠI SAO MỘT TRANG LẠI CÓ SÁU TRƯỜNG ĐỂ TÌM?
+
+Một token là đơn vị mà Lucene đem đi so khớp. Trong tiếng Việt, một từ
+có thể gồm nhiều tiếng cách nhau bằng khoảng trắng. VietnameseAnalyzer
+được dùng cả lúc lập chỉ mục và lúc phân tích truy vấn văn bản.
+
+  • Chuẩn hóa văn bản, xử lý ký tự ẩn và một số biến thể dấu tiếng Việt.
+  • VnCoreNLP với thành phần wseg tách từ. Tokenizer giữ vị trí ký tự
+    để có thể tô sáng trên văn bản gốc.
+  • Chuyển chữ thường và lọc token không có chữ hoặc số.
+  • Với trường gốc, giữ dấu và từ ghép do bộ tách từ nhận diện.
+    Với trường *_folded, bỏ dấu, đổi đ thành d và tách theo dấu gạch dưới.
+
+Ví dụ nếu bộ tách từ trả về “trí_tuệ” và “nhân_tạo” thì hai cách lưu là
+
+  Gốc       [trí_tuệ] [nhân_tạo]
+  Bỏ dấu    [tri] [tue] [nhan] [tao]
+
+Cách tách từ thực tế phụ thuộc ngữ cảnh. Tách thành tiếng ở bản bỏ dấu
+giúp giảm ảnh hưởng của việc gõ thiếu dấu làm thay đổi cách tách từ.
+
+  Trường gốc      Hệ số     Trường bỏ dấu         Hệ số
+  -----------------------------------------------------
+  title            3.00     title_folded           1.50
+  description      1.50     description_folded     0.75
+  content          1.00     content_folded         0.50
+
+Ba trường gốc lưu cả văn bản để trả kết quả. Ba trường bỏ dấu chỉ phục vụ
+tra cứu, không lưu thêm bản văn bản để hiển thị. Cả sáu cùng được tìm
+trong truy vấn thông thường. Một trang có thể nhận điểm từ cả hai nhóm.
+
+id, url và subdomain là StringField để khớp nguyên giá trị, nằm ngoài
+sáu trường mặc định. crawledAt chỉ được lưu để hiển thị. Trang mới hơn
+không tự được cộng điểm. Gõ tên miền vào ô từ khóa và dùng bộ lọc tên
+miền vì thế có thể cho hai tập kết quả khác nhau.
+
+
+5. BACKEND HIỂU CÂU TÌM KIẾM RA SAO?
+
+SearchController nhận GET hoặc POST. SearchServiceImpl bỏ khoảng trắng
+ở hai đầu q, kiểm tra phân trang và chuẩn hóa subdomain về chữ thường.
+MultiFieldQueryParser tạo truy vấn Lucene với các trọng số ở mục 4.
+
+Một số cách nhập trực tiếp trong ô tìm kiếm
+
+  học phí                 Tìm tự do. Bộ phân tích có thể ghép nhiều tiếng
+                          thành một từ. Các mệnh đề tùy chọn mặc định
+                          kết hợp theo OR, không bắt buộc khớp mọi tiếng.
+  "học phí"               Tìm theo cụm ở các vị trí token trong cùng trường.
+  "học phí" AND "2026"    Cần cả hai điều kiện, có thể ở các trường khác nhau.
+  "học phí" OR "học bổng" Chỉ cần khớp ít nhất một trong hai cụm.
+  "học phí" NOT "quốc tế" Loại trang khớp cụm thứ hai.
+  title:"học phí"         Chỉ định riêng trường tiêu đề gốc.
+
+Dùng AND, OR, NOT viết hoa. Dấu ngoặc kép yêu cầu khớp theo token sau
+phân tích. Vì còn có bản bỏ dấu, cụm đặt trong ngoặc kép vẫn có thể
+khớp văn bản khác dấu. Nếu sai cú pháp, backend thử thêm ký tự thoát
+cho các ký hiệu đặc biệt rồi phân tích lại. Nếu vẫn lỗi phân tích,
+q trống hoặc chưa có chỉ mục, dịch vụ trả danh sách rỗng.
+
+Khi có subdomain, truy vấn văn bản là MUST và điều kiện tên miền là
+FILTER. Bộ lọc yêu cầu khớp chính xác, không cộng điểm. hust.edu.vn
+không bao gồm soict.hust.edu.vn trong bộ lọc này. Để trống nếu muốn
+tìm trên tất cả các host đã lập chỉ mục.
+
+
+6. BM25 TÍNH ĐIỂM VÀ XẾP HẠNG THẾ NÀO?
+
+BM25 thuộc nhóm mô hình truy hồi xác suất. Điểm cao hơn nghĩa là hệ
+thống xếp trang đó liên quan hơn trong cùng một lần tìm. Điểm 4.2 không
+có nghĩa là khớp 42% và không nên so trực tiếp với điểm của câu hỏi khác.
+
+Ba yếu tố chính trước khi nhân trọng số trường
+
+  • Độ hiếm (IDF). Từ xuất hiện trong ít tài liệu giúp phân biệt tốt hơn.
+  • Tần suất (TF). Lặp lại từ giúp tăng điểm nhưng lợi ích giảm dần.
+  • Độ dài. Cùng số lần khớp, một trường ngắn thường có lợi thế hơn
+    một trường dài so với mức trung bình của chính loại trường đó.
+
+Công thức cho một từ trong một trường theo cách tính của Lucene,
+viết gọn để dễ tính tay, bỏ qua làm tròn và mã hóa độ dài
+
+  IDF = ln(1 + (N - n + 0.5) / (n + 0.5))
+  K   = k1 × (1 - b + b × L / Ltb)
+  Điểm đóng góp = boost × IDF × f / (f + K)
+
+  N     Số tài liệu có trường đang xét
+  n     Số tài liệu chứa từ trong trường đó
+  f     Số lần từ xuất hiện trong trường của tài liệu đang chấm
+  L     Độ dài trường tính theo token
+  Ltb   Độ dài trung bình của trường trong kho
+  k1    1.2, điều khiển tốc độ bão hòa khi từ lặp lại
+  b     0.75, điều khiển mức hiệu chỉnh theo độ dài
+  boost Trọng số ở mục 4 đối với truy vấn đa trường thông thường
+
+Ví dụ tính tay với một từ, giả sử IDF = 2 và L = Ltb nên K = 1.2.
+Giữ các thống kê như nhau để chỉ quan sát tác động của f và boost.
+
+  Trong content, 1 lần    1 × 2 × 1 / (1 + 1.2) ≈ 0.91
+  Trong content, 3 lần    1 × 2 × 3 / (3 + 1.2) ≈ 1.43
+  Trong title,   1 lần    3 × 2 × 1 / (1 + 1.2) ≈ 2.73
+
+Tăng số lần xuất hiện từ 1 lên 3 chỉ tăng điểm từ 0.91 lên 1.43.
+Trong ví dụ này, một lần ở tiêu đề đã có giá trị hơn ba lần ở nội dung.
+Ngoài thực tế, mỗi trường có IDF và độ dài trung bình riêng. Lucene
+kết hợp điểm từ các mệnh đề khớp theo cấu trúc truy vấn. Vì thế tiêu đề
+có hệ số 3 không đảm bảo trang đó luôn đứng đầu hoặc tổng điểm gấp ba.
+
+Một hệ quả khi tìm tiếng Việt là “ma”, “má”, “mã” cùng thành “ma” ở
+bản bỏ dấu. Truy vấn có dấu có thể nhận thêm điểm khớp ở trường gốc.
+Gõ đủ dấu thường giúp phân biệt các trang có từ gần giống nhau.
+
+
+7. TỪ DANH SÁCH ĐÃ XẾP HẠNG ĐẾN MÀN HÌNH
+
+Mỗi lượt tìm mở DirectoryReader trên bản chỉ mục đã commit và tạo
+IndexSearcher dùng BM25Similarity(1.2, 0.75). Lucene lấy nhóm kết quả
+điểm cao nhất rồi backend cắt phần cần hiển thị.
+
+  offset = page × size
+  topN   = offset + size
+
+Ví dụ page=2, size=10 là trang thứ ba. Backend cần lấy tối đa 30 kết
+quả đầu, bỏ qua 20 và hiển thị hạng 21–30 nếu có. Trang càng sâu càng
+phải lấy nhiều kết quả. Nếu vượt trang cuối, hits có thể rỗng dù vẫn
+có tài liệu khớp. totalHits lấy từ TopDocs.totalHits.value(). Khi Lucene
+chỉ trả cận dưới cho tập lớn, API không chuyển tiếp thông tin phân biệt
+cận dưới với số đếm chính xác. Số trang hiển thị khi đó có thể bị thiếu.
+
+Để tạo đoạn trích (snippet), backend thử lần lượt
+
+  content → content_folded → description → description_folded
+          → title → title_folded
+
+Trường đầu tiên cho đoạn tô sáng hợp lệ sẽ được dùng. Highlighter chọn
+tối đa hai đoạn, kích thước mục tiêu 160 ký tự mỗi đoạn, nối bằng “ ... ”.
+Phần khớp được bọc trong <mark>...</mark> trên chữ gốc. Nếu không tô sáng
+được, backend lấy đầu nội dung hoặc mô tả khoảng 320 ký tự, cuối cùng
+dùng tiêu đề. Thứ tự chọn đoạn trích khác thứ tự ưu tiên khi chấm điểm,
+nên một trang có thể đứng đầu nhờ tiêu đề nhưng trích dẫn từ thân bài.
+
+
+8. HAI LOẠI GỢI Ý MÀ NGƯỜI DÙNG NHÌN THẤY
+
+Trong lúc gõ, fe/autocomplete.js lọc danh sách cụm từ viết sẵn theo
+tiền tố đã chuyển chữ thường và bỏ dấu, hiển thị tối đa 5 lựa chọn.
+Danh sách này không tự thay đổi khi crawler thu thập thêm tài liệu.
+
+Sau khi tìm, QuerySpellChecker có thể trả suggestedQuery. Ví dụ trong
+kiểm thử, gõ “sihn” trả 0 kết quả và gợi ý “sinh”. Backend vẫn giữ kết
+quả truy vấn gốc. Khi bấm gợi ý, giao diện mới tìm lại từ trang đầu,
+giữ bộ lọc và kích thước trang.
+
+  1) SpellingDictionary lấy từ và tần suất từ ba trường gốc trong toàn
+     chỉ mục, tách từ ghép theo dấu gạch dưới, tạo hai từ điển có dấu
+     và bỏ dấu. Từ điển được dùng lại theo phiên bản chỉ mục.
+  2) Bỏ qua truy vấn dài hơn 256 ký tự, có ký hiệu cú pháp được nhận
+     diện hoặc kho rỗng. Chỉ xét tiếng viết thường gồm 3–32 chữ cái
+     Latin chưa có trong từ điển được chọn.
+  3) DirectSpellChecker tìm tối đa 5 ứng viên với tối đa 2 phép sửa.
+     Điểm sửa = 0.8 × độ giống + 0.2 × tần suất đã chuẩn hóa theo log.
+  4) Chỉ gợi ý nếu điểm tốt nhất đạt 0.70 và hơn ứng viên kế ít nhất
+     0.02. Điểm sửa chính tả độc lập với điểm BM25 của trang web.
+
+Từ điển dùng toàn kho nên một từ được gợi ý có thể không có kết quả
+trong tên miền đang lọc. Nếu bước gợi ý gặp lỗi, kết quả tìm vẫn được trả.
+
+
+9. TỰ THỬ API VÀ ĐỌC KẾT QUẢ
+
+Khi backend đang chạy trên cổng mặc định, mở URL sau trong trình duyệt
+
+  http://localhost:8080/api/search?q=tri+tue+nhan+tao&page=0&size=10
+
+Thử thêm &subdomain=soict.hust.edu.vn vào cuối URL để so sánh. Cũng có
+thể gửi POST với JSON bằng lệnh sau trên Bash
+
+  curl -X POST http://localhost:8080/api/search \
+    -H 'Content-Type: application/json' \
+    -d '{"q":"trí tuệ nhân tạo","subdomain":"soict.hust.edu.vn","page":0,"size":10}'
+
+Hai phương thức gọi cùng dịch vụ. fe/app.js dùng GET cho truy vấn đến
+500 ký tự và POST khi dài hơn. Mặc định page=0, size=10. page âm hoặc
+size ngoài khoảng 1–100 dẫn đến HTTP 400.
+
+Cách đọc JSON trả về
+
+  query            Câu tìm kiếm gốc sau khi cắt khoảng trắng ở hai đầu
+  suggestedQuery   Câu gợi ý sửa chính tả, có thể là null
+  subdomain        Tên miền đã chuẩn hóa, null nếu không lọc
+  totalHits        Tổng số khớp do Lucene báo, xem lưu ý ở mục 7
+  page, size       Chỉ số trang và kích thước trang yêu cầu
+  tookMs           Thời gian xử lý tại dịch vụ, tính bằng mili giây
+  hits             Danh sách trên trang hiện tại, mỗi phần tử gồm
+                   url, subdomain, title, description, snippet, score,
+                   crawledAt (thời điểm thu thập, không phải ngày đăng)
+
+Nếu kết quả trống hoặc thiếu trang vừa thu thập, kiểm tra theo thứ tự
+
+  1) Quay về page=0, bỏ subdomain, thử một từ đặc trưng có dấu.
+  2) Xem http://localhost:8080/api/index/status và đối chiếu
+     totalDocuments, indexedDocuments, unindexedDocuments, state.
+  3) Nếu totalDocuments bằng 0, kiểm tra SQLite đang dùng và dữ liệu
+     đã thu thập hoặc khôi phục. Nếu còn tài liệu chờ, đợi lô tiếp theo
+     hoặc yêu cầu POST /api/index/pending rồi tìm lại.
+  4) Nếu đã thay SQLite nhưng giữ chỉ mục cũ, POST /api/index/rebuild
+     tạo lại toàn bộ chỉ mục từ SQLite hiện tại. Chỉ dùng khi cần tạo
+     lại. Hai lệnh POST trả 202 khi nhận việc, 409 nếu đang bận.
+     Nếu thiếu hẳn chỉ mục, bộ điều phối tự đưa tài liệu về hàng chờ.
+
+
+10. ĐỌC MÃ NGUỒN THEO THỨ TỰ NÀO?
+
+Bắt đầu với SearchServiceImpl.search() nếu muốn hiểu thuật toán chính.
+Các đường dẫn Java bên dưới tính từ be/search/src/main/java/com/matrix/search/
+
+  search/service/SearchServiceImpl.java       Truy vấn, hệ số, BM25, phân trang
+  search/controller/SearchController.java    API GET, POST và lỗi đầu vào
+  search/dto/                                Cấu trúc yêu cầu và kết quả
+  nlp/analyzer/VietnameseAnalyzer.java        Chuỗi xử lý token
+  nlp/analyzer/VietnameseTokenFilter.java     Khác biệt giữa hai bản văn bản
+  nlp/service/VietnameseNlpServiceImpl.java   Tách từ và vị trí ký tự
+  nlp/normalizer/VietnameseTextNormalizer.java  Chuẩn hóa và bỏ dấu
+  indexer/mapper/LuceneDocumentMapper.java    Các trường lưu vào Lucene
+  indexer/service/IndexerServiceImpl.java     Ghi lô và tạo lại chỉ mục
+  indexer/service/IndexingCoordinator.java    Lịch xử lý tài liệu chờ
+  document/service/DocumentServiceImpl.java   Lưu và phát hiện thay đổi
+  spellcheck/QuerySpellChecker.java           Chọn từ sửa chính tả
+  spellcheck/SpellingDictionary.java          Tạo từ điển từ dữ liệu thực
+
+Từ thư mục gốc dự án
+
+  be/search/src/main/resources/application.yaml
+  fe/index.html, fe/app.js, fe/autocomplete.js
+  be/search/src/test/java/com/matrix/search/search/SearchServiceAndControllerTest.java
+
+Bộ kiểm thử trên chứa ví dụ về xếp hạng tiêu đề, tìm có dấu và không dấu,
+cụm từ, lọc tên miền, phân trang, ký tự đặc biệt và sửa chính tả. Có thể
+đọc các tài liệu mẫu ở cuối file test trước rồi xem từng điều kiện assert
+để hiểu đầu ra mong đợi.

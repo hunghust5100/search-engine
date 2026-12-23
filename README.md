@@ -1,4 +1,4 @@
-# HUST Search Engine
+# Matrix Search
 
 Hệ thống tìm kiếm toàn văn (Full-text Search Engine) thu thập dữ liệu từ `hust.edu.vn` và các trang web con (`*.hust.edu.vn`), trích xuất và chuẩn hóa tài liệu, tách từ tiếng Việt bằng **VnCoreNLP**, đánh chỉ mục và truy vấn bằng **Apache Lucene**.
 
@@ -31,7 +31,7 @@ SearchEngine/
 │           ├── nlp/            # Xử lý tiếng Việt (VnCoreNLP) & VietnameseAnalyzer
 │           ├── indexer/        # Đánh chỉ mục Lucene & reindex
 │           └── search/         # API tìm kiếm, xếp hạng BM25 & highlight snippet
-└── fe/                         # Giao diện HTML + CSS đơn giản
+└── fe/                         # Giao diện HTML, CSS và JavaScript
 ```
 
 ## Hướng dẫn chạy Backend
@@ -42,8 +42,19 @@ mvn clean install
 mvn spring-boot:run
 ```
 
+- Mở [Matrix Search](http://localhost:8080/) để tìm kiếm hoặc quản lý tài liệu, thu thập, tên miền và chỉ mục. Mục **Làm sạch HTML** nằm trong **Tài liệu**.
+- Maven sao chép giao diện từ `fe/` vào tài nguyên tĩnh khi build. Khi phát triển, có thể mở trực tiếp `fe/index.html` và đặt địa chỉ backend trong **Cài đặt**.
 - **Swagger UI**: `http://localhost:8080/swagger-ui.html`
 - **SQLite** lưu dữ liệu tại `be/data/db/hust_search.sqlite` khi khởi động từ `be/search`.
+
+### Gợi ý chính tả trong Matrix Search
+
+`GET /api/search` và `POST /api/search` trả thêm `suggestedQuery`. Giá trị này là `null` khi không cần sửa hoặc các ứng viên có điểm quá gần nhau. Ví dụ, với dữ liệu tuyển sinh, truy vấn `tuyen sinhh dai hoc` có thể nhận gợi ý `tuyen sinh dai hoc`. Kết quả và điểm BM25 luôn thuộc truy vấn gốc. Nhấn gợi ý để tìm lại từ trang đầu với cùng tên miền và kích thước trang.
+
+- V1 tách các từ ghép Lucene theo dấu gạch dưới, đếm số lần xuất hiện trong tiêu đề, mô tả và nội dung của tài liệu còn hiệu lực. V2 gộp tần suất theo dạng bỏ dấu bằng `VietnameseTextNormalizer` khi toàn bộ truy vấn không dấu.
+- Từ điển nằm trong bộ nhớ. Lần tra cứu đầu tiên sau mỗi lần Lucene lưu phiên bản mới sẽ tạo lại từ điển. Không cần thu thập lại dữ liệu.
+- `DirectSpellChecker` trả tối đa 5 ứng viên cho mỗi tiếng chưa có trong từ điển, với tối đa 2 phép sửa theo Damerau-Levenshtein giới hạn của Lucene. Điểm bằng `0.8 * (1 - distance / maxLength) + 0.2 * log(1 + frequency) / log(1 + maxFrequency)`. Tần suất lớn nhất lấy trong nhóm ứng viên. Chỉ gợi ý khi điểm đạt 0,70 và cao hơn ứng viên thứ hai ít nhất 0,02.
+- Chỉ xét các tiếng viết thường gồm 3 đến 32 chữ cái Latin. Hệ thống bỏ qua truy vấn dài hơn 256 ký tự hoặc có cú pháp Lucene đặc biệt. Từng tiếng được xét độc lập, nên lỗi dùng từ đúng chính tả nhưng sai ngữ cảnh vẫn được giữ nguyên.
 
 ### Chuyển dữ liệu từ H2 và sao lưu SQLite
 
