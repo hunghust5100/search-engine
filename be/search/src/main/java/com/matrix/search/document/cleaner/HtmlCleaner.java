@@ -79,6 +79,11 @@ public class HtmlCleaner {
                     ? Jsoup.parse(rawHtml, baseUri)
                     : Jsoup.parse(rawHtml);
         } catch (Exception e) {
+            /*
+            Nếu quá trình parse gặp lỗi, ta thử
+            1. Jsoup.clean(..., Safelist.none()): loại bỏ HTML markup, chỉ giữ nội dung văn bản.
+            2. stripNoise(): tiếp tục lọc các đoạn văn bản nhiễu.
+            */
             log.warn("Failed to parse HTML, fallback to text strip: {}", e.getMessage());
             String fallbackText = TextNoiseFilter.stripNoise(Jsoup.clean(rawHtml, org.jsoup.safety.Safelist.none()));
             return CleanedDocumentData.builder()
@@ -91,7 +96,7 @@ public class HtmlCleaner {
         // 1. Lấy tiêu đề trước khi xóa các thẻ
         String title = extractTitle(doc);
 
-        // 2. Lấy và lọc mô tả từ thẻ meta trước khi dọn dẹp DOM
+        // 2. Lấy và lọc mô tả từ thẻ meta trong thẻ head trước khi dọn dẹp DOM
         String rawDescription = extractDescription(doc);
         String description = TextNoiseFilter.cleanDescription(rawDescription, title);
 
@@ -102,7 +107,7 @@ public class HtmlCleaner {
         Element body = doc.body() != null ? doc.body() : doc;
         String cleanContent = TextNoiseFilter.stripNoise(body.text());
 
-        // Nếu thiếu mô tả hoặc bị loại vì là boilerplate thì lấy phần đầu nội dung sạch làm dự phòng
+        // Nếu thiếu mô tả hoặc bị loại vì không hợp lệ thì lấy phần đầu nội dung sạch làm mô tả dự phòng
         if (description.isBlank() && !cleanContent.isBlank()) {
             description = TextNoiseFilter.truncateAtWordBoundary(cleanContent, MAX_PREVIEW_DESC_LENGTH);
         }
@@ -114,16 +119,17 @@ public class HtmlCleaner {
                 .build();
     }
 
+    //xóa nhiễu html dom
     private void removeNoiseElements(Document doc) {
         doc.select(UNWANTED_TAGS_SELECTOR).remove();
         Element body = doc.body();
         if (body == null) {
             return;
         }
-        // Xóa các thẻ metadata không phải nội dung nằm trong body (ví dụ microdata meta/link)
+        // CSS selector xóa các thẻ meta, link không phải nội dung nằm trong body
         body.select("meta, link").remove();
 
-        // Xóa các khối nhiễu phổ biến của CMS nhưng vẫn giữ các thẻ khung gốc
+        // Xóa các khối nhiễu phổ biến của CMS trong NOISE_CONTAINER_SELECTOR nhưng vẫn giữ các thẻ khung gốc
         for (Element el : body.select(NOISE_CONTAINER_SELECTOR)) {
             if (!isProtectedTag(el)) {
                 el.remove();
@@ -150,7 +156,7 @@ public class HtmlCleaner {
             return title;
         }
 
-        // Ưu tiên 2: OpenGraph hoặc Twitter title
+        // Ưu tiên 2: OpenGraph (OG) hoặc Twitter title nếu ko tìm được <title>
         Element ogTitle = doc.selectFirst("meta[property=og:title], meta[name=twitter:title]");
         if (ogTitle != null && ogTitle.hasAttr("content")) {
             String ogText = TextNoiseFilter.cleanTitle(ogTitle.attr("content"));

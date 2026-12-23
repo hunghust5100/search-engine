@@ -13,9 +13,9 @@ import java.util.regex.Pattern;
  */
 public final class TextNoiseFilter {
 
-    private static final int MIN_CONTENT_LENGTH = 10;
-    private static final int MIN_WORD_COUNT = 2;
-    private static final int SHORT_ERROR_MAX_LENGTH = 350;
+    private static final int MIN_CONTENT_LENGTH = 10; //Nội dung phải có ít nhất 10 ký tự
+    private static final int MIN_WORD_COUNT = 2; //Nội dung phải có ít nhất 2 token chữ/số
+    private static final int SHORT_ERROR_MAX_LENGTH = 350; //Ngưỡng 350 ký tự để áp dụng một số quy tắc nhận diện trang lỗi ngắn
 
     private static final Set<String> LOADING_TEXT = Set.of(
             "loading", "loading...", "loading…",
