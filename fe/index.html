@@ -6,22 +6,56 @@
     <title>Matrix Search</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="autocomplete.css">
+    <link rel="stylesheet" href="christmas.css">
     <script defer src="autocomplete.js"></script>
     <script defer src="app.js"></script>
 </head>
 <body>
-<header>
+<div class="winter" aria-hidden="true">
+    <svg class="hills" viewBox="0 0 1440 260" preserveAspectRatio="none">
+        <defs>
+            <g id="fir">
+                <path fill="#745343" d="M-4 0v-32h8V0z"/>
+                <path fill="currentColor" d="M0-134l-25 52 11-3-22 42 15-4-25 41Q0 4 46-6L21-47l15 4-22-42 11 3Z"/>
+                <path fill="#fff" d="M0-134l-17 36 11-6 8 6 6-6 9 6ZM-14-85l-10 19 14-8 10 5 13-9 10 7-9-14Q0-79-14-85ZM-21-47l-10 17 17-8 12 6 15-8 16 6-8-13Q0-41-21-47Z"/>
+            </g>
+        </defs>
+        <path fill="#e1f1f2" d="M0 90Q220 55 520 175T1100 135Q1300 58 1440 80V260H0Z"/>
+        <g color="#96c6bd">
+            <use href="#fir" transform="translate(120 130) scale(.66)"/>
+            <use href="#fir" transform="translate(290 158) scale(.45)"/>
+            <use href="#fir" transform="translate(1110 164) scale(.55)"/>
+            <use href="#fir" transform="translate(1160 150) scale(.78)"/>
+            <use href="#fir" transform="translate(1380 120) scale(.65)"/>
+        </g>
+        <path fill="#cce7e7" d="M0 133Q255 103 580 193T1110 171Q1300 91 1440 105V260H0Z"/>
+        <g color="#397e73">
+            <use href="#fir" transform="translate(50 180) scale(.85)"/>
+            <use href="#fir" transform="translate(179 174) scale(1.16)"/>
+            <use href="#fir" transform="translate(250 191) scale(.7)"/>
+            <use href="#fir" transform="translate(1210 180) scale(.75)"/>
+            <use href="#fir" transform="translate(1290 170) scale(1.12)"/>
+        </g>
+        <path fill="#fff" d="M0 152Q180 132 430 212T1020 208Q1260 126 1440 168V260H0Z"/>
+        <g color="#195b50">
+            <use href="#fir" transform="translate(96 213) scale(1.4)"/>
+            <use href="#fir" transform="translate(1350 214) scale(1.32)"/>
+        </g>
+    </svg>
+</div>
+<header hidden>
     <a class="brand" href="?" hidden><strong>Matrix</strong> Search</a>
-    <nav aria-label="Điều hướng chính">
-        <a href="?view=documents">Tài liệu</a>
-        <a href="?view=crawler">Thu thập</a>
-        <a href="?view=domains">Tên miền</a>
-        <a href="?view=index">Chỉ mục</a>
-    </nav>
 </header>
 <main>
     <section id="search" hidden>
-        <h1 class="brand"><strong>Matrix</strong> Search</h1>
+        <h1 class="brand"><strong><svg class="hat" viewBox="0 0 90 64" aria-hidden="true">
+            <path fill="#ce2037" d="M23 48Q21 2 48 6Q70 5 83 38Q64 23 62 29L66 47Z"/>
+            <path fill="#a91630" d="M38 40Q51 34 58 17L66 42Z"/>
+            <g fill="#fff" stroke="#dae4e9" stroke-width="1.5">
+                <rect x="16" y="39" width="56" height="16" rx="8"/>
+                <circle cx="80" cy="39" r="9"/>
+            </g>
+        </svg>Matrix</strong> Search</h1>
         <form id="searchForm" role="search">
             <div class="search-row">
                 <input id="queryInput" name="q" required pattern=".*\S.*" autocomplete="off"
@@ -30,122 +64,14 @@
                 <button class="primary">Tìm kiếm</button>
                 <ul id="querySuggestions" role="listbox" aria-label="Gợi ý tìm kiếm" hidden></ul>
             </div>
-            <div class="options">
-                <div id="topics">
-                    <button type="button">Tuyển sinh</button>
-                    <button type="button">Học phí</button>
-                    <button type="button">Học bổng</button>
-                </div>
-                <button type="button" id="toggle" aria-controls="filters" aria-expanded="false">Bộ lọc</button>
-            </div>
-            <div id="filters" class="row" hidden>
-                <label>Tên miền<input name="subdomain" placeholder="Ví dụ soict.hust.edu.vn"></label>
-                <label>Kết quả mỗi trang
-                    <select name="size">
-                        <option>5</option><option selected>10</option><option>20</option><option>50</option><option>100</option>
-                    </select>
-                </label>
-                <button>Áp dụng</button>
-            </div>
         </form>
-        <p id="indexNotice" role="status"></p>
         <p id="suggestion" role="status"></p>
         <p id="searchMeta" role="status"></p>
         <div id="results"></div>
     </section>
 
-    <section id="documents" hidden>
-        <h1>Kho tài liệu</h1>
-        <p id="stats"></p>
-        <form class="row" id="lookup">
-            <input type="hidden" name="view" value="document">
-            <label>Mã tài liệu<input name="id" inputmode="numeric" pattern="[0-9]+" required></label>
-            <button>Xem chi tiết</button>
-            <a href="?view=clean">Làm sạch HTML</a>
-        </form>
-        <div id="docs"></div>
-    </section>
-    <section id="document" hidden>
-        <a href="?view=documents">Kho tài liệu</a>
-        <h1>Chi tiết tài liệu</h1>
-        <div id="detail"></div>
-    </section>
-    <section id="clean" hidden>
-        <a href="?view=documents">Kho tài liệu</a>
-        <h1>Làm sạch HTML</h1>
-        <p>Xem trước nội dung sau khi làm sạch. Kết quả sẽ không được lưu vào kho tài liệu.</p>
-        <form id="preview">
-            <label>Địa chỉ trang<input type="url" name="url" placeholder="https://hust.edu.vn"></label>
-            <label>Mã HTML<textarea name="rawHtml" rows="8" required></textarea></label>
-            <button class="primary">Xem trước</button>
-        </form>
-        <div id="cleaned"></div>
-    </section>
-
-    <section id="crawler" hidden>
-        <h1>Thu thập dữ liệu</h1>
-        <p id="crawlState" role="status"></p>
-        <div class="row">
-            <button id="resume" disabled>Tiếp tục</button>
-            <button id="stop" disabled>Dừng</button>
-            <button class="refresh">Làm mới</button>
-        </div>
-        <details>
-            <summary>Chi tiết phiên thu thập</summary>
-            <div id="session"></div>
-        </details>
-        <h2>Phiên mới</h2>
-        <p>Để trống để dùng cấu hình máy chủ. Phân cách các địa chỉ bằng dấu phẩy hoặc xuống dòng.</p>
-        <form id="crawlForm">
-            <label>URL bắt đầu<textarea name="seedUrls" rows="2" placeholder="https://hust.edu.vn"></textarea></label>
-            <div class="row">
-                <label>Số lượt tải tối đa<input type="number" name="maxPages" min="1"></label>
-                <label>Độ sâu tối đa<input type="number" name="maxDepth" min="0"></label>
-                <label>Số luồng<input type="number" name="threads" min="1" max="64"></label>
-            </div>
-            <div class="row">
-                <label>Tên miền cho phép<textarea name="allowedHosts" rows="2"></textarea></label>
-                <label>Tên miền bị chặn<textarea name="blockedHosts" rows="2"></textarea></label>
-            </div>
-            <label><input type="checkbox" name="clearAllowed"> Cho phép mọi tên miền trong phạm vi</label>
-            <label><input type="checkbox" name="clearBlocked"> Bỏ danh sách chặn cho phiên này</label>
-            <button class="primary" id="start" disabled>Bắt đầu thu thập</button>
-        </form>
-    </section>
-    <section id="domains" hidden>
-        <h1>Tên miền đã phát hiện</h1>
-        <div class="row">
-            <label>Lọc theo tên miền<input id="hostFilter" placeholder="Nhập tên miền"></label>
-            <button class="refresh">Làm mới</button>
-        </div>
-        <p id="domainCount" role="status"></p>
-        <div id="hosts"></div>
-    </section>
-    <section id="index" hidden>
-        <h1>Chỉ mục tìm kiếm</h1>
-        <p id="indexState" role="status"></p>
-        <div id="indexDetails"></div>
-        <div class="row">
-            <button class="primary" id="pending" disabled>Lập chỉ mục tài liệu chờ</button>
-            <button id="rebuild" disabled>Tạo lại toàn bộ</button>
-            <button class="refresh">Làm mới</button>
-        </div>
-    </section>
-    <section id="settings" hidden>
-        <h1>Cài đặt</h1>
-        <form id="config">
-            <label>Địa chỉ máy chủ API<input type="url" id="apiBase" required pattern="https?://.+"></label>
-            <button class="primary">Lưu cài đặt</button>
-            <button type="button" id="reset">Dùng mặc định</button>
-        </form>
-    </section>
     <p id="error" role="alert"></p>
     <nav id="pages" aria-label="Phân trang"></nav>
 </main>
-<footer>
-    <span>Đại học Bách khoa Hà Nội</span>
-    <a id="swagger" href="/swagger-ui.html">Tài liệu API</a>
-    <a href="?view=settings">Cài đặt</a>
-</footer>
 </body>
 </html>

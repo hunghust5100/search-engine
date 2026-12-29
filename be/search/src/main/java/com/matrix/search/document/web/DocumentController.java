@@ -70,18 +70,10 @@ public class DocumentController {
         return ResponseEntity.ok(docOpt.get());
     }
 
-    @Operation(summary = "Thống kê số lượng WebDocument trong CSDL SQLite")
+    @Operation(summary = "Số lượng tài liệu và dung lượng nội dung sạch theo tên miền")
     @GetMapping("/stats")
     public ResponseEntity<DocumentStatsResponse> getStats() {
-        long total = documentService.countTotalDocuments();
-        long indexed = documentService.countIndexedDocuments();
-        long unindexed = documentService.countUnindexedDocuments();
-
-        return ResponseEntity.ok(DocumentStatsResponse.builder()
-                .totalDocuments(total)
-                .indexedDocuments(indexed)
-                .unindexedDocuments(unindexed)
-                .build());
+        return ResponseEntity.ok(documentService.getStats());
     }
 
     @Operation(summary = "Thử nghiệm làm sạch HTML và tính mã băm SHA-256 (không lưu vào DB)")

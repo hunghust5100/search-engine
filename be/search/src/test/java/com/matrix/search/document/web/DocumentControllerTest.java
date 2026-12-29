@@ -71,9 +71,13 @@ class DocumentControllerTest {
 
     @Test
     void getStatsReturnsCorrectCounts() {
-        when(documentService.countTotalDocuments()).thenReturn(100L);
-        when(documentService.countIndexedDocuments()).thenReturn(85L);
-        when(documentService.countUnindexedDocuments()).thenReturn(15L);
+        var row = mock(WebDocumentRepository.DomainTotals.class);
+        when(row.getSubdomain()).thenReturn("hust.edu.vn");
+        when(row.getDocuments()).thenReturn(100L);
+        when(row.getIndexedDocuments()).thenReturn(85L);
+        when(row.getContentBytes()).thenReturn(1234L);
+        when(repository.summarizeByDomain()).thenReturn(List.of(row));
+        controller = new DocumentController(new DocumentServiceImpl(repository, htmlCleaner), repository, htmlCleaner);
 
         ResponseEntity<DocumentStatsResponse> response = controller.getStats();
         assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -81,6 +85,9 @@ class DocumentControllerTest {
         assertEquals(100L, response.getBody().getTotalDocuments());
         assertEquals(85L, response.getBody().getIndexedDocuments());
         assertEquals(15L, response.getBody().getUnindexedDocuments());
+        assertEquals(1234L, response.getBody().getContentBytes());
+        assertEquals(new DocumentStatsResponse.DomainStats("hust.edu.vn", 100, 1234),
+                response.getBody().getDomains().getFirst());
     }
 
     @Test

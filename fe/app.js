@@ -2,8 +2,9 @@
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+const admin = document.body.hasAttribute('data-admin');
 const views = ['documents', 'document', 'clean', 'crawler', 'domains', 'index', 'settings'];
-const view = views.includes(params.get('view')) ? params.get('view') : 'search';
+const view = admin && views.includes(params.get('view')) ? params.get('view') : 'search';
 const query = params.get('q')?.trim() || '';
 const page = Math.max(0, parseInt(params.get('page'), 10) || 0);
 const defaultBase = location.protocol === 'file:' ? 'http://localhost:8080' : location.origin;
@@ -26,7 +27,7 @@ async function api(path, method = 'GET', data) {
     try {
         response = await fetch(base + '/api/' + path, options);
     } catch {
-        throw new Error('Không nhận được phản hồi. Kiểm tra kết nối và địa chỉ máy chủ trong Cài đặt.');
+        throw new Error('Không nhận được phản hồi. Vui lòng kiểm tra kết nối và thử lại.');
     }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
@@ -93,12 +94,7 @@ function result(hit) {
     return article;
 }
 
-async function search() {
-    const form = $('searchForm');
-    const home = !query;
-    document.body.classList.toggle('home', home);
-    $('search').querySelector('h1').hidden = !home;
-    $('queryInput').value = query;
+function setupSearchOptions(form) {
     form.elements.subdomain.value = params.get('subdomain') || '';
     form.elements.size.value = params.get('size') || '10';
     if (!form.elements.size.value) form.elements.size.value = '10';
@@ -114,14 +110,23 @@ async function search() {
         $('queryInput').value = event.target.textContent;
         form.requestSubmit();
     };
+}
+
+async function search() {
+    const form = $('searchForm');
+    const home = !query;
+    document.body.classList.toggle('home', home);
+    $('search').querySelector('h1').hidden = !home;
+    $('queryInput').value = query;
+    if (admin) setupSearchOptions(form);
     if (home) {
         $('queryInput').focus();
         return;
     }
     document.title = query + ' - Matrix Search';
-    const request = { q: query, subdomain: form.elements.subdomain.value.trim(), page, size: Number(form.elements.size.value) };
+    const request = { q: query, subdomain: form.elements.subdomain?.value.trim() || '', page, size: Number(form.elements.size?.value || 10) };
     $('searchMeta').textContent = 'Đang tìm kiếm...';
-    api('index/status').then(s => {
+    if (admin) api('index/status').then(s => {
         if (s.state !== 'IDLE' || s.unindexedDocuments) {
             $('indexNotice').textContent = (s.state === 'IDLE' ? '' : states[s.state] + '. ') + count(s.unindexedDocuments) + ' tài liệu đang chờ lập chỉ mục.';
         }
@@ -134,22 +139,48 @@ async function search() {
     } finally {
         $('searchMeta').textContent = '';
     }
+    if (params.get("lucky") === "1" && form.elements.lucky && /^https?:\/\//i.test(data.hits[0]?.url)) {
+        location.replace(data.hits[0].url);
+        return;
+    }
     if (data.suggestedQuery) {
         const corrected = new URLSearchParams({ ...request, q: data.suggestedQuery, page: 0 });
         $('suggestion').append('Có phải bạn muốn tìm: ', link(data.suggestedQuery, '?' + corrected));
     }
     $('searchMeta').textContent = data.hits.length
         ? count(data.totalHits) + ' kết quả trong ' + data.tookMs + ' ms'
-        : 'Không có kết quả trên trang này. Thử từ khóa khác hoặc bỏ bộ lọc tên miền.';
+        : 'Không có kết quả trên trang này. ' + (request.subdomain ? 'Thử bỏ bộ lọc tên miền.' : 'Thử từ khóa khác.');
     $('results').replaceChildren(...data.hits.map(result));
     paginate(Math.ceil(data.totalHits / data.size));
+}
+
+function formatBytes(bytes) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let unit = 0;
+    while (bytes >= 1000 && unit < units.length - 1) {
+        bytes /= 1000;
+        unit++;
+    }
+    return bytes.toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' ' + units[unit];
 }
 
 async function documents() {
     api('documents/stats').then(s => {
         $('stats').textContent = count(s.totalDocuments) + ' tài liệu, ' + count(s.indexedDocuments)
-            + ' đã lập chỉ mục, ' + count(s.unindexedDocuments) + ' đang chờ.';
-    }).catch(showError);
+            + ' đã lập chỉ mục, ' + count(s.unindexedDocuments) + ' đang chờ. Tổng dung lượng ' + formatBytes(s.contentBytes) + '.';
+        if (!s.domains.length) return;
+        $('domainSummary').textContent = 'Thống kê theo tên miền (' + count(s.domains.length) + ')';
+        for (const domain of s.domains) {
+            const row = element('tr');
+            row.append(element('td', domain.subdomain), element('td', count(domain.documents)),
+                element('td', formatBytes(domain.contentBytes)));
+            $('domainRows').append(row);
+        }
+        $('domainStats').hidden = false;
+    }).catch(error => {
+        $('stats').textContent = '';
+        showError(error);
+    });
     $('docs').textContent = 'Đang tải tài liệu...';
     const data = await api('documents?page=' + page + '&size=20').finally(() => $('docs').replaceChildren());
     if (!data.content.length) $('docs').textContent = 'Trang này chưa có tài liệu.';
@@ -157,7 +188,7 @@ async function documents() {
         const article = element('article');
         const title = element('h2');
         title.append(link(doc.title || doc.url, '?view=document&id=' + doc.id));
-        article.append(element('small', 'Mã ' + doc.id + ' / ' + doc.subdomain + (doc.indexed ? ' / Đã lập chỉ mục' : ' / Đang chờ')),
+        article.append(element('small', 'Mã ' + doc.id + ' / ' + doc.subdomain + ' / ' + formatBytes(doc.contentBytes) + (doc.indexed ? ' / Đã lập chỉ mục' : ' / Đang chờ')),
             title, element('p', doc.cleanContentPreview || doc.description));
         $('docs').append(article);
     }
@@ -168,7 +199,9 @@ function displayDocument(target, doc) {
     const content = element('p', doc.cleanContent);
     content.className = 'content';
     const values = doc.id ? {
-        'Mã tài liệu': doc.id, 'Tên miền': doc.subdomain, 'Chỉ mục': doc.indexed ? 'Đã lập' : 'Đang chờ',
+        'Mã tài liệu': doc.id, 'Tên miền': doc.subdomain,
+        'Dung lượng nội dung': formatBytes(new TextEncoder().encode(doc.cleanContent || '').length),
+        'Chỉ mục': doc.indexed ? 'Đã lập' : 'Đang chờ',
         'Thu thập lúc': date(doc.crawledAt), 'Cập nhật lúc': date(doc.updatedAt)
     } : {};
     target.replaceChildren(element('h2', doc.title || 'Chưa có tiêu đề'), link(doc.url, doc.url || ''),
@@ -357,8 +390,9 @@ function settings() {
 
 async function init() {
     $(view).hidden = false;
+    document.querySelector('header').hidden = !admin && !query;
     document.querySelector('header .brand').hidden = view === 'search' && !query;
-    $('swagger').href = base + '/swagger-ui.html';
+    if (admin) $('swagger').href = base + '/swagger-ui.html';
     if (view !== 'search') {
         document.title = $(view).querySelector('h1').textContent + ' - Matrix Search';
         const active = ['clean', 'document'].includes(view) ? 'documents' : view;

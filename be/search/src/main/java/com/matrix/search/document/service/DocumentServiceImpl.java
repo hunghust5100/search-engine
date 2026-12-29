@@ -4,6 +4,8 @@ import com.matrix.search.crawler.dto.RawCrawledPage;
 import com.matrix.search.document.cleaner.CleanedDocumentData;
 import com.matrix.search.document.cleaner.HtmlCleaner;
 import com.matrix.search.document.cleaner.TextNoiseFilter;
+import com.matrix.search.document.dto.DocumentStatsResponse;
+import com.matrix.search.document.dto.DocumentStatsResponse.DomainStats;
 import com.matrix.search.document.entity.WebDocument;
 import com.matrix.search.document.repository.WebDocumentRepository;
 import com.matrix.search.document.util.HashUtils;
@@ -18,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -143,18 +146,17 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Transactional(readOnly = true)
-    public long countTotalDocuments() {
-        return repository.count();
-    }
-
-    @Transactional(readOnly = true)
-    public long countIndexedDocuments() {
-        return repository.countByIndexedTrue();
-    }
-
-    @Transactional(readOnly = true)
-    public long countUnindexedDocuments() {
-        return repository.countByIndexedFalse();
+    public DocumentStatsResponse getStats() {
+        var rows = repository.summarizeByDomain();
+        long total = 0, indexed = 0, bytes = 0;
+        var domains = new ArrayList<DomainStats>(rows.size());
+        for (var row : rows) {
+            total += row.getDocuments();
+            indexed += row.getIndexedDocuments();
+            bytes += row.getContentBytes();
+            domains.add(new DomainStats(row.getSubdomain(), row.getDocuments(), row.getContentBytes()));
+        }
+        return new DocumentStatsResponse(total, indexed, total - indexed, bytes, domains);
     }
 
     private String resolveSubdomain(String givenSubdomain, String url) {

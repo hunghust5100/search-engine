@@ -52,7 +52,10 @@ dd { margin: 0; }
 #pages { justify-content: center; margin: 32px 0; }
 .home header { border: 0; }
 .home main { width: min(660px, 92%); margin-top: clamp(40px, 23vh - 72px, 240px); }
+body.home:not([data-admin]) main { margin-top: clamp(80px, 27vh, 320px); }
 h1.brand { text-align: center; font-size: clamp(44px, 11vw, 78px); margin: 0 0 32px; }
+.admin-image { display: none; }
+.home .admin-image { display: block; width: min(200px, 60%); height: auto; margin: 0 auto 24px; border-radius: 10px; }
 .search-row {
     display: flex;
     align-items: center;
@@ -86,4 +89,20 @@ mark { font-weight: bold; background: transparent; }
     .options button { padding: 6px; font-size: 13px; }
     .row label { flex-basis: 100%; }
     dl { font-size: 14px; }
+}
+
+#domainStats { padding: 0 0 14px; }
+#domainStats summary { list-style: disclosure-closed; }
+#domainStats[open] summary { list-style: disclosure-open; }
+#domainStats small { color: var(--muted); }
+.domain-table { max-height: 235px; overflow: auto; margin: 10px 0 6px; border: 1px solid var(--border); border-radius: 10px; }
+.domain-table table { width: 100%; border-spacing: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.domain-table :is(th, td) { padding: 9px 12px; text-align: right; white-space: nowrap; }
+.domain-table :first-child:is(th, td) { text-align: left; white-space: normal; }
+.domain-table th { position: sticky; top: 0; background: #f5f6f7; }
+.domain-table td { border-top: 1px solid #eee; }
+.domain-table tr:hover { background: #f6f9fe; }
+@media (max-width: 480px) {
+    .domain-table table { font-size: 13px; }
+    .domain-table :is(th, td) { padding: 8px 6px; }
 }

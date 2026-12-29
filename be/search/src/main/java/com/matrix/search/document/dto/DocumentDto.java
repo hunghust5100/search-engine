@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 
 @Data
@@ -24,6 +25,7 @@ public class DocumentDto {
     private Instant crawledAt;
     private Instant updatedAt;
     private String cleanContentPreview;
+    private long contentBytes;
 
     public static DocumentDto fromEntity(WebDocument entity) {
         if (entity == null) {
@@ -46,6 +48,7 @@ public class DocumentDto {
                 .crawledAt(entity.getCrawledAt())
                 .updatedAt(entity.getUpdatedAt())
                 .cleanContentPreview(preview)
+                .contentBytes(content == null ? 0 : content.getBytes(StandardCharsets.UTF_8).length)
                 .build();
     }
 }

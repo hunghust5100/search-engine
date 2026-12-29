@@ -42,8 +42,10 @@ mvn clean install
 mvn spring-boot:run
 ```
 
-- Mở [Matrix Search](http://localhost:8080/) để tìm kiếm hoặc quản lý tài liệu, thu thập, tên miền và chỉ mục. Mục **Làm sạch HTML** nằm trong **Tài liệu**.
-- Maven sao chép giao diện từ `fe/` vào tài nguyên tĩnh khi build. Khi phát triển, có thể mở trực tiếp `fe/index.html` và đặt địa chỉ backend trong **Cài đặt**.
+- Mở [Matrix Search](http://localhost:8080/) để tìm kiếm.
+- [Giao diện mô phỏng Google](http://localhost:8080/google) tìm trên cùng kho dữ liệu HUST. Các liên kết dịch vụ Google mở trang bên ngoài.
+- Truy cập trực tiếp [trang quản trị](http://localhost:8080/admin) để dùng bộ lọc, chủ đề, quản lý tài liệu, thu thập, tên miền, chỉ mục, tài liệu API và cài đặt. Trang này chưa yêu cầu đăng nhập.
+- Maven sao chép giao diện từ `fe/` vào tài nguyên tĩnh khi build. Khi phát triển có thể mở trực tiếp `fe/index.html` hoặc `fe/admin.html`.
 - **Swagger UI**: `http://localhost:8080/swagger-ui.html`
 - **SQLite** lưu dữ liệu tại `be/data/db/hust_search.sqlite` khi khởi động từ `be/search`.
 
@@ -235,7 +237,7 @@ Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu đ
 |--------|------|-------------|
 | `GET`  | `/api/documents` | Lấy danh sách WebDocument đã lưu trong SQLite (phân trang: `page`, `size`) |
 | `GET`  | `/api/documents/{id}` | Lấy thông tin chi tiết một WebDocument theo ID |
-| `GET`  | `/api/documents/stats` | Thống kê số lượng tài liệu: tổng số, đã index, chưa index |
+| `GET`  | `/api/documents/stats` | Thống kê số lượng, trạng thái chỉ mục và dung lượng nội dung sạch (byte UTF-8) cho toàn kho và số lượng, dung lượng theo tên miền |
 | `POST` | `/api/documents/clean` | Thử nghiệm làm sạch HTML và xem mã băm SHA-256 trực tiếp (không lưu DB) |
 
 ## Bộ Contract dùng chung (`feature/common`)

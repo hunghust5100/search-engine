@@ -144,6 +144,7 @@
 					<include>*.html</include>
 					<include>*.js</include>
 					<include>*.css</include>
+					<include>*.png</include>
 				</includes>
 			</resource>
 		</resources>

@@ -1,0 +1,67 @@
+:root { --surface: white; --border: #dfe1e5; font: 14px Arial, sans-serif; color: #202124; }
+* { box-sizing: border-box; }
+[hidden], p:empty, #pages:empty { display: none !important; }
+body { margin: 0; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+a { text-decoration: none; color: inherit; }
+a:hover { text-decoration: underline; }
+button { font: inherit; cursor: pointer; background: transparent; border: none; color: inherit; }
+.tools { align-self: flex-end; display: flex; align-items: center; padding: 10px 16px; gap: 15px; font-size: 13px; height: 64px; }
+.login { background: #0b57d0; color: white; padding: 12px 23px; font-size: 14px; border-radius: 24px; }
+.login:hover { background: #1b63d2; text-decoration: none; box-shadow: 0 1px 3px #0004; }
+.grid { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; }
+.grid:hover { background: #3c404314; }
+.grid span { width: 18px; height: 18px; background: radial-gradient(circle,#444746 1.6px,transparent 2px) 0 0/6px 6px; }
+#apps { inset: 60px 14px auto auto; margin: 0; border: 7px solid #e9eef6; border-radius: 24px; padding: 12px; box-shadow: 0 3px 10px #0003; }
+#apps:popover-open { display: grid; grid-template-columns: repeat(2,1fr); }
+#apps a { padding: 16px; }
+main { width: min(680px, 94%); margin: 0 auto 40px; }
+.home main { width: min(584px, 92%); }
+h1 { display: flex; align-items: end; justify-content: center; height: clamp(100px, 40vh - 64px, 290px); margin: 0 0 26px; }
+h1 img { max-width: 66%; height: auto; }
+.search-row { border-radius: 28px; height: 50px; border: 1px solid var(--border); display: flex; align-items: center; gap: 4px; padding: 0 11px 0 16px; box-shadow: 0 2px 7px #20212418; }
+.search-row:hover, .search-row:focus-within { border-color: transparent; box-shadow: 0 1px 6px #20212447; }
+.search-row svg { width: 24px; height: 24px; }
+.search-row :is(a,button) { display: grid; place-items: center; padding: 6px; }
+.magnify { fill: none; stroke: currentColor; stroke-width: 2; }
+.search-row > .magnify { width: 20px; color: #9aa0a6; margin-right: 7px; }
+#queryInput { flex: 1; min-width: 0; font: 16px Arial; border: 0; outline: 0; }
+#clear { padding: 0 12px 0 4px; font-size: 26px; border-right: 1px solid #dadce0; color: #70757a; }
+#queryInput:placeholder-shown + #clear, .home .submit, body:not(.home) :is(.actions,.languages,.search-row > .magnify) { display: none; }
+.submit { color: #4285f4; }
+#querySuggestions { border-radius: 18px; padding-block: 10px; font-size: 16px; }
+.actions { display: flex; gap: 12px; justify-content: center; margin: 29px 0; }
+.actions button { padding: 0 16px; min-height: 36px; border-radius: 4px; background: #f8f9fa; border: 1px solid transparent; color: #3c4043; }
+.actions button:hover { border-color: #dadce0; box-shadow: 0 1px 1px #0002; }
+.languages { text-align: center; color: #4d5156; font-size: 13px; }
+.languages a { margin-left: 6px; }
+main a { color: #1a0dab; }
+footer { margin-top: auto; background: #f2f2f2; }
+footer div { font-size: 15px; border-bottom: 1px solid #dadce0; padding: 15px 30px; }
+footer nav { display: flex; align-items: center; flex-wrap: wrap; padding: 15px 35px; gap: 20px 28px; justify-content: center; }
+footer span { margin-inline: auto; color: #5f6368; font-size: 13px; }
+header { position: absolute; left: 24px; top: 26px; }
+body:not(.home) main { margin: -46px 0 40px 155px; width: min(680px, 100% - 475px); }
+#searchMeta, #results details { color: #70757a; font-size: 13px; }
+#results article { margin: 28px 0; overflow-wrap: anywhere; }
+#results h2 { font-size: 20px; font-weight: normal; margin: 6px 0; }
+#results p { line-height: 1.55; margin: 5px 0; color: #4d5156; }
+#results summary { cursor: pointer; }
+mark { background: transparent; color: inherit; font-weight: bold; }
+#pages { display: flex; gap: 20px; }
+#error { color: #b3261e; text-align: center; }
+@media (max-width: 1000px) {
+    body:not(.home) main { margin: 14px auto 40px; width: min(680px, 92%); }
+    header { left: 16px; top: 18px; }
+    footer span { order: -1; width: 100%; text-align: center; }
+}
+@media (max-width: 540px) {
+    .mail { display: none; }
+    .tools { gap: 8px; padding: 8px; }
+    .login { padding: 10px 14px; }
+    h1 { height: 24vh; }
+    .actions { gap: 6px; }
+    .actions button { font-size: 12px; padding: 5px 8px; }
+    footer nav { padding: 15px; gap: 15px; font-size: 12px; }
+    footer div { padding: 12px 16px; }
+    .search-row { gap: 0; }
+}

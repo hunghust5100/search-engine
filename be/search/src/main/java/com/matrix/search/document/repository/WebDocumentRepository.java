@@ -23,6 +23,22 @@ public interface WebDocumentRepository extends JpaRepository<WebDocument, Long> 
      */
     Optional<WebDocument> findByUrl(String url);
 
+    interface DomainTotals {
+        String getSubdomain();
+        long getDocuments();
+        long getIndexedDocuments();
+        long getContentBytes();
+    }
+
+    @Query(value = """
+            SELECT subdomain, COUNT(*) AS documents, SUM(indexed) AS indexedDocuments,
+                   COALESCE(SUM(octet_length(clean_content)), 0) AS contentBytes
+            FROM web_documents
+            GROUP BY subdomain
+            ORDER BY documents DESC, subdomain
+            """, nativeQuery = true)
+    List<DomainTotals> summarizeByDomain();
+
     /**
      * Check if a document with the given URL already exists.
      */
