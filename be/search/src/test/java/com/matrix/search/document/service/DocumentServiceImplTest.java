@@ -6,14 +6,22 @@ import com.matrix.search.document.cleaner.HtmlCleaner;
 import com.matrix.search.document.entity.WebDocument;
 import com.matrix.search.document.repository.WebDocumentRepository;
 import com.matrix.search.document.util.HashUtils;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.BulkOperations;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -32,13 +40,15 @@ class DocumentServiceImplTest {
 
     private WebDocumentRepository repository;
     private HtmlCleaner htmlCleaner;
+    private MongoTemplate mongo;
     private DocumentServiceImpl documentService;
 
     @BeforeEach
     void setUp() {
         repository = mock(WebDocumentRepository.class);
         htmlCleaner = mock(HtmlCleaner.class);
-        documentService = new DocumentServiceImpl(repository, htmlCleaner);
+        mongo = mock(MongoTemplate.class);
+        documentService = new DocumentServiceImpl(repository, htmlCleaner, mongo);
     }
 
     @Test
@@ -65,7 +75,7 @@ class DocumentServiceImplTest {
         assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
         assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
         assertNull(documentService.saveOrUpdateFromCrawl(rawPage));
-        verifyNoInteractions(repository);
+        verifyNoInteractions(repository, mongo);
     }
 
     @Test
@@ -78,6 +88,7 @@ class DocumentServiceImplTest {
                 .url(url)
                 .subdomain("hust.edu.vn")
                 .rawHtml(html)
+                .outgoingLinks(Set.of("https://hust.edu.vn/old-link"))
                 .httpStatus(200)
                 .crawledAt(crawlTime)
                 .build();
@@ -90,13 +101,14 @@ class DocumentServiceImplTest {
 
         when(htmlCleaner.clean(html, url)).thenReturn(cleaned);
         when(repository.findByUrl(url)).thenReturn(Optional.empty());
-        when(repository.save(any(WebDocument.class))).thenAnswer(invocation -> {
-            WebDocument doc = invocation.getArgument(0);
-            doc.setId(100L);
-            return doc;
-        });
+        when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(Document.class), eq(DocumentServiceImpl.SEQUENCE_COLLECTION)))
+                .thenReturn(new Document("value", 100L));
+        when(mongo.insert(any(WebDocument.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        WebDocument saved = documentService.saveOrUpdateFromCrawl(rawPage);
+        var prepared = documentService.prepareFromCrawl(rawPage);
+        verifyNoInteractions(repository, mongo);
+        WebDocument saved = prepared.get();
 
         assertNotNull(saved);
         assertEquals(100L, saved.getId());
@@ -106,10 +118,11 @@ class DocumentServiceImplTest {
         assertEquals("Mô tả tin tức", saved.getDescription());
         assertEquals("Nội dung tin tức mới", saved.getCleanContent());
         assertEquals(HashUtils.sha256Hex("Nội dung tin tức mới"), saved.getContentHash());
+        assertEquals(Set.of("https://hust.edu.vn/old-link"), saved.getOutgoingLinks());
         assertFalse(saved.isIndexed());
         assertEquals(crawlTime, saved.getCrawledAt());
 
-        verify(repository).save(any(WebDocument.class));
+        verify(mongo).insert(saved);
     }
 
     @Test
@@ -148,17 +161,19 @@ class DocumentServiceImplTest {
 
         when(htmlCleaner.clean(newHtml, url)).thenReturn(cleaned);
         when(repository.findByUrl(url)).thenReturn(Optional.of(existing));
-        when(repository.save(any(WebDocument.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(WebDocument.class))).thenReturn(existing);
 
-        WebDocument updated = documentService.saveOrUpdateFromCrawl(rawPage);
+        documentService.saveOrUpdateFromCrawl(rawPage);
 
-        assertEquals("Tuyển sinh mới", updated.getTitle());
-        assertEquals(newCleanText, updated.getCleanContent());
-        assertEquals(HashUtils.sha256Hex(newCleanText), updated.getContentHash());
-        // Since content changed, indexed must be reset to false so Lucene will re-index it!
-        assertFalse(updated.isIndexed());
-
-        verify(repository).save(existing);
+        ArgumentCaptor<Update> updates = ArgumentCaptor.forClass(Update.class);
+        verify(mongo).findAndModify(any(Query.class), updates.capture(), any(FindAndModifyOptions.class),
+                eq(WebDocument.class));
+        Document fields = updates.getValue().getUpdateObject().get("$set", Document.class);
+        assertEquals("Tuyển sinh mới", fields.getString("title"));
+        assertEquals(newCleanText, fields.getString("cleanContent"));
+        assertEquals(HashUtils.sha256Hex(newCleanText), fields.getString("contentHash"));
+        assertFalse(fields.getBoolean("indexed"));
     }
 
     @Test
@@ -175,6 +190,7 @@ class DocumentServiceImplTest {
                 .description("Thông tin liên hệ")
                 .cleanContent(content)
                 .contentHash(hash)
+                .outgoingLinks(Set.of("https://hust.edu.vn/old-link"))
                 .indexed(true) // Was already indexed
                 .crawledAt(Instant.parse("2026-11-10T00:00:00Z"))
                 .updatedAt(Instant.parse("2026-11-10T00:00:00Z"))
@@ -190,21 +206,28 @@ class DocumentServiceImplTest {
         RawCrawledPage rawPage = RawCrawledPage.builder()
                 .url(url)
                 .rawHtml(rawHtml)
+                .outgoingLinks(Set.of("https://hust.edu.vn/new-link"))
                 .httpStatus(200)
                 .crawledAt(Instant.now())
                 .build();
 
         when(htmlCleaner.clean(rawHtml, url)).thenReturn(cleaned);
         when(repository.findByUrl(url)).thenReturn(Optional.of(existing));
-        when(repository.save(any(WebDocument.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(WebDocument.class))).thenReturn(existing);
 
         WebDocument saved = documentService.saveOrUpdateFromCrawl(rawPage);
 
-        // Content hash matched -> do NOT reset indexed to false!
         assertTrue(saved.isIndexed());
         assertEquals(hash, saved.getContentHash());
 
-        verify(repository).save(existing);
+        ArgumentCaptor<Update> updates = ArgumentCaptor.forClass(Update.class);
+        verify(mongo).findAndModify(any(Query.class), updates.capture(), any(FindAndModifyOptions.class),
+                eq(WebDocument.class));
+        Document fields = updates.getValue().getUpdateObject().get("$set", Document.class);
+        assertFalse(fields.containsKey("indexed"));
+        assertFalse(fields.containsKey("contentHash"));
+        assertEquals(Set.of("https://hust.edu.vn/new-link"), fields.get("outgoingLinks"));
     }
 
     @Test
@@ -226,11 +249,21 @@ class DocumentServiceImplTest {
     }
 
     @Test
-    void markIndexedUpdatesFlagUsingRepository() {
-        Instant version = Instant.now();
+    void markIndexedUpdatesOnlyUnindexedDocumentsOfTheSameRevision() {
+        Instant version = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         WebDocument snapshot = WebDocument.builder().id(1L).updatedAt(version).build();
+        BulkOperations bulk = mock(BulkOperations.class);
+        when(mongo.bulkOps(BulkOperations.BulkMode.UNORDERED, WebDocument.class)).thenReturn(bulk);
+
         documentService.markIndexed(List.of(snapshot));
-        verify(repository).markIndexedIfCurrent(1L, version);
         documentService.markIndexed(List.of());
+
+        ArgumentCaptor<Query> queries = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<Update> updates = ArgumentCaptor.forClass(Update.class);
+        verify(bulk).updateOne(queries.capture(), updates.capture());
+        assertEquals(new Document("_id", 1L).append("updatedAt", version).append("indexed", false),
+                queries.getValue().getQueryObject());
+        assertEquals(new Document("$set", new Document("indexed", true)), updates.getValue().getUpdateObject());
+        verify(bulk).execute();
     }
 }

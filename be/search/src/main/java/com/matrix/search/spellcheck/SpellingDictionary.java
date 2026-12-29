@@ -11,6 +11,7 @@ import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -54,6 +55,9 @@ record SpellingDictionary(long version, MemoryIndex index, Map<String, Long> acc
         Bits live = reader.getLiveDocs();
         PostingsEnum postings = null;
         for (BytesRef term = iterator.next(); term != null; term = iterator.next()) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Spelling term scan interrupted");
+            }
             long frequency = iterator.totalTermFreq();
             if (live != null) {
                 // Updated documents can leave deleted postings behind until the next merge.

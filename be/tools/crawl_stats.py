@@ -3,8 +3,8 @@ import argparse
 import json
 import math
 import os
+from collections import Counter, defaultdict
 from pathlib import Path
-import sqlite3
 import statistics
 import subprocess
 import sys
@@ -38,88 +38,157 @@ def mib(n):
     return f"{n / (1024**2):.2f} MiB"
 
 
-def collect(db, path, add):
-    run = db.execute("SELECT * FROM crawl_runs ORDER BY run_number DESC LIMIT 1").fetchone()
+def bson_value(obj):
+    if len(obj) == 1:
+        key, value = next(iter(obj.items()))
+        if key in ("$numberInt", "$numberLong"):
+            return int(value)
+        if key == "$numberDouble":
+            return float(value)
+        if key == "$date":
+            return value
+    return obj
+
+
+def records(snapshot, collection):
+    with (snapshot / f"{collection}.jsonl").open(encoding="utf-8") as source:
+        for line in source:
+            if line.strip():
+                yield json.loads(line, object_hook=bson_value)
+
+
+def latest_snapshot():
+    snapshots = BE / "data/mongo-snapshots"
+    def published_at(snapshot):
+        manifest = snapshot / "snapshot.json"
+        return (manifest if manifest.is_file() else snapshot).stat().st_mtime_ns
+    return max((entry for entry in snapshots.glob("crawl-*") if entry.is_dir()),
+               key=published_at, default=None)
+
+
+def collect(path, add):
+    run = max(records(path, "crawl_runs"), key=lambda row: row["runNumber"], default=None)
     if not run:
-        raise ValueError("Chưa có phiên crawl trong tệp này.")
-    rid = run["run_id"]
-    ended = run["finished_at"]
-    duration = (ended - run["started_at"]) / 1000 if ended else 0
+        raise ValueError("Bản xuất chưa có phiên thu thập.")
+    rid = run["_id"]
+    ended = run.get("finishedAt")
+    duration = (ended - run["startedAt"]) / 1000 if ended else 0
     attempts, html, stored = (run[k] for k in ("attempts", "crawled", "stored"))
-    states = dict(db.execute("SELECT state, COUNT(*) FROM crawl_urls WHERE run_id=? GROUP BY state", (rid,)))
+    states = Counter()
+    depths = defaultdict(Counter)
+    for url in records(path, "crawl_urls"):
+        if url["runId"] == rid:
+            state = url["state"]
+            states[state] += 1
+            depth = depths[url["depth"]]
+            depth[state] += 1
+            depth["total"] += 1
+            depth["redirected"] += int(url.get("redirects", 0) > 0)
     settings = [
-        ("Phiên", rid), ("Trạng thái", run["state"]), ("Seed", run["seeds"]),
-        ("Bắt đầu · giờ Việt Nam", stamp(run["started_at"])), ("Kết thúc", stamp(ended)),
-        ("Worker / độ sâu tối đa", f"{run['threads']} / {run['max_depth']}"),
-        ("Độ trễ / timeout (ms)", f"{run['delay_ms']} / {run['timeout_ms']}"),
-        ("Robots / User-Agent", ("Bật" if run["respect_robots"] else "Tắt") + " · " + run["user_agent"]),
-        ("Số mẫu / tỉ lệ tối thiểu", f"{run['minimum_quality_samples']} / " + pct(run["minimum_useful_ratio"], 1))]
+        ("Phiên", rid), ("Trạng thái", run["state"]), ("Seed", ", ".join(run["seeds"])),
+        ("Bắt đầu · giờ Việt Nam", stamp(run["startedAt"])), ("Kết thúc", stamp(ended)),
+        ("Worker / độ sâu tối đa", f"{run['threads']} / {run['maxDepth']}"),
+        ("Độ trễ / timeout (ms)", f"{run['delayMs']} / {run['timeoutMs']}"),
+        ("Robots / User-Agent", ("Bật" if run["respectRobots"] else "Tắt") + " · " + run["userAgent"]),
+        ("Số mẫu / tỉ lệ tối thiểu", f"{run['minimumQualitySamples']} / " + pct(run["minimumUsefulRatio"], 1))]
     add("Phiên gần nhất", settings)
     counts = [
         ("URL đã ghi vào hàng đợi", run["discovered"]),
         *[(state, count) for state, count in sorted(states.items())],
-        ("Lượt thử / ngân sách", f"{fmt(attempts)} / {fmt(run['max_pages'])}"),
+        ("Lượt thử / ngân sách", f"{fmt(attempts)} / {fmt(run['maxPages'])}"),
         ("HTML hợp lệ", html), ("Thất bại", run["failed"]),
-        ("Bị giới hạn tần suất", run["backed_off"]), ("Bỏ qua ở bước robots", run["robots_skipped"]),
-        ("Bỏ qua do host", run["unsuitable_skipped"]), ("Bỏ do nội dung", run["content_skipped"]),
-        ("Lượt lưu", stored), ("Lỗi ghi", run["persistence_failed"])]
+        ("Bị giới hạn tần suất", run["backedOff"]), ("Bỏ qua ở bước robots", run["robotsSkipped"]),
+        ("Bỏ qua do host", run["unsuitableSkipped"]), ("Bỏ do nội dung", run["contentSkipped"]),
+        ("Lượt lưu", stored), ("Lỗi ghi", run["persistenceFailed"])]
     add("Kết quả crawl", counts)
-    rates = [("Dùng ngân sách", pct(attempts,run["max_pages"])), ("HTML / lượt thử", pct(html,attempts)),
+    rates = [("Dùng ngân sách", pct(attempts,run["maxPages"])), ("HTML / lượt thử", pct(html,attempts)),
              ("Lỗi / lượt thử", pct(run["failed"],attempts)), ("Lưu / lượt thử", pct(stored,attempts)),
-             ("Lưu / HTML", pct(stored,html)), ("Loại / HTML", pct(run["content_skipped"],html))]
+             ("Lưu / HTML", pct(stored,html)), ("Loại / HTML", pct(run["contentSkipped"],html))]
     if duration > 0:
         rates += [("Thời gian phiên", str(timedelta(seconds=round(duration)))),
                   ("Lượt thử / giây", f"{attempts/duration:.2f}"), ("HTML / giây", f"{html/duration:.2f}"),
                   ("Lượt lưu / giây", f"{stored/duration:.2f}"), ("Lượt lưu / phút", f"{60*stored/duration:.2f}")]
     add("Hiệu suất phiên", rates)
-    add("Theo độ sâu", list(db.execute("""SELECT depth, COUNT(*), SUM(state='DONE'), SUM(state='QUEUED'),
-        SUM(state='FETCHING'), SUM(redirects>0) FROM crawl_urls WHERE run_id=? GROUP BY depth ORDER BY depth""", (rid,))),
-        ("Sâu","URL","Xong","Chờ","Đang tải","Qua redirect"))
-    add("Kết quả theo nguyên nhân", list(db.execute("""SELECT outcome, SUM(count) n FROM crawler_domain_outcomes
-        GROUP BY outcome ORDER BY n DESC, outcome""")), ("Kết quả", "Lượt"))
-    docs = db.execute("""SELECT COUNT(*) n, COUNT(DISTINCT url) urls, COUNT(DISTINCT subdomain) hosts,
-        COUNT(DISTINCT content_hash) hashes, COUNT(content_hash) hashed, SUM(indexed) idx,
-        SUM(subdomain=?) root_docs, SUM(TRIM(COALESCE(title,''))='') no_title,
-        SUM(TRIM(COALESCE(description,''))='') no_desc FROM web_documents""", (run["domain_suffix"],)).fetchone()
-    n, indexed = docs["n"], docs["idx"] or 0
-    groups, copies = db.execute("""SELECT COUNT(*), COALESCE(SUM(c),0) FROM
-        (SELECT COUNT(*) c FROM web_documents WHERE content_hash IS NOT NULL GROUP BY content_hash HAVING COUNT(*)>1)""").fetchone()
-    add("Kho tài liệu · toàn bộ SQLite", [
-        ("Tài liệu", n), ("URL phân biệt", docs["urls"]), ("Host có tài liệu", docs["hosts"]),
-        ("Tài liệu miền gốc", docs["root_docs"] or 0), ("Có cờ indexed", indexed), ("Chờ lập chỉ mục", n-indexed),
-        ("Tỉ lệ đã đánh dấu", pct(indexed,n)), ("Thiếu tiêu đề", docs["no_title"] or 0),
-        ("Thiếu mô tả", docs["no_desc"] or 0), ("Hash phần thân phân biệt", docs["hashes"]),
-        ("Nhóm có cùng hash", groups), ("Bản thuộc nhóm lặp", copies),
-        ("Bản dư nếu giữ 1 / hash", docs["hashed"]-docs["hashes"])])
-    lengths = [r[0] for r in db.execute("SELECT length(COALESCE(clean_content,'')) FROM web_documents ORDER BY 1")]
-    content = [("Tệp SQLite chính", mib(path.stat().st_size)), ("Tổng ký tự sạch",sum(lengths))]
-    csv = path.with_name("documents.csv")
+    add("Theo độ sâu", [(depth, counts["total"], counts["DONE"], counts["QUEUED"], counts["FETCHING"],
+                          counts["redirected"]) for depth, counts in sorted(depths.items())],
+        ("Sâu", "URL", "Xong", "Chờ", "Đang tải", "Qua redirect"))
+
+    urls = set()
+    hashes = Counter()
+    host_counts = Counter()
+    host_lengths = Counter()
+    lengths = []
+    indexed = no_title = no_description = 0
+    for doc in records(path, "web_documents"):
+        urls.add(doc["url"])
+        if doc.get("contentHash") is not None:
+            hashes[doc["contentHash"]] += 1
+        host = doc["subdomain"].strip().lower()
+        length = len(doc.get("cleanContent") or "")
+        host_counts[host] += 1
+        host_lengths[host] += length
+        lengths.append(length)
+        indexed += int(doc.get("indexed") is True)
+        no_title += int(not (doc.get("title") or "").strip())
+        no_description += int(not (doc.get("description") or "").strip())
+    lengths.sort()
+    n = len(lengths)
+    root_docs = host_counts[run["domainSuffix"]]
+    repeated = [count for count in hashes.values() if count > 1]
+    add("Kho tài liệu · toàn bộ MongoDB", [
+        ("Tài liệu", n), ("URL phân biệt", len(urls)), ("Host có tài liệu", len(host_counts)),
+        ("Tài liệu miền gốc", root_docs), ("Có cờ indexed", indexed), ("Chờ lập chỉ mục", n-indexed),
+        ("Tỉ lệ đã đánh dấu", pct(indexed,n)), ("Thiếu tiêu đề", no_title),
+        ("Thiếu mô tả", no_description), ("Hash phần thân phân biệt", len(hashes)),
+        ("Nhóm có cùng hash", len(repeated)), ("Bản thuộc nhóm lặp", sum(repeated)),
+        ("Bản dư nếu giữ 1 / hash", sum(repeated)-len(repeated))])
+    snapshot_bytes = sum(file.stat().st_size for file in path.glob("*.jsonl"))
+    content = [("Bản xuất MongoDB", mib(snapshot_bytes)), ("Tổng ký tự sạch", sum(lengths))]
+    csv = path / "documents.csv"
     if csv.is_file():
         content.append(("Tệp documents.csv cùng thư mục", mib(csv.stat().st_size)))
     if lengths:
         content += [("Ngắn nhất", lengths[0]), ("Trung bình", round(statistics.mean(lengths))),
                     ("Trung vị", statistics.median(lengths)), ("P95", p95(lengths)), ("Dài nhất", lengths[-1])]
     add("Dung lượng và độ dài", content)
-    hosts, success = db.execute("SELECT COUNT(*), COUNT(last_successful_fetch_at) FROM crawler_domains").fetchone()
-    add("Phát hiện host · cả kho", [("Phát hiện",hosts), ("Từng tải thành công",success),
-        ("Có tài liệu",docs["hosts"]), ("Miền con có tài liệu",docs["hosts"]-int(bool(docs["root_docs"])))])
-    add("Khả năng truy cập gần nhất", list(db.execute("SELECT availability,COUNT(*) FROM crawler_domains GROUP BY availability ORDER BY 2 DESC")), ("Trạng thái","Host"))
-    add("Mức phù hợp và tài liệu", list(db.execute("""SELECT d.suitability, COUNT(DISTINCT d.host),
-        COUNT(DISTINCT w.subdomain), COUNT(w.id) FROM crawler_domains d LEFT JOIN web_documents w ON d.host=w.subdomain
-        GROUP BY d.suitability ORDER BY 4 DESC""")), ("Đánh giá","Host","Có tài liệu","Tài liệu"))
-    add("Host có nhiều tài liệu nhất", list(db.execute("""SELECT subdomain, COUNT(*) c, ROUND(AVG(length(clean_content)))
-        FROM web_documents GROUP BY subdomain ORDER BY c DESC,subdomain LIMIT 10""")), ("Host","Tài liệu","Ký tự TB"))
-    add("Tất cả host", list(db.execute("""SELECT d.host, d.availability, d.suitability, d.last_http_status,
-        d.last_outcome, COUNT(w.id) n FROM crawler_domains d LEFT JOIN web_documents w ON d.host=w.subdomain
-        GROUP BY d.host ORDER BY n DESC, d.host""")), ("Host","Truy cập","Phù hợp","HTTP cuối","Kết quả cuối","Tài liệu"), detail=True)
-    return [(fmt(attempts), "lượt thử"), (fmt(html), "trang HTML"), (fmt(stored), "lượt lưu"), (fmt(docs["hosts"]), "host có tài liệu")]
+    outcomes = Counter()
+    availability = Counter()
+    suitability = defaultdict(Counter)
+    hosts = []
+    success = 0
+    for domain in records(path, "crawler_domains"):
+        host = domain["_id"]
+        access = domain.get("availability", "UNKNOWN")
+        quality = domain.get("suitability", "UNKNOWN")
+        outcomes.update(domain.get("outcomeCounts", {}))
+        availability[access] += 1
+        suitability[quality]["hosts"] += 1
+        suitability[quality]["with_docs"] += int(host_counts[host] > 0)
+        suitability[quality]["docs"] += host_counts[host]
+        success += int(domain.get("lastSuccessfulFetchAt") is not None)
+        hosts.append((host, access, quality, domain.get("lastHttpStatus"), domain.get("lastOutcome"), host_counts[host]))
+    add("Kết quả theo nguyên nhân", sorted(outcomes.items(), key=lambda row: (-row[1], row[0])), ("Kết quả", "Lượt"))
+    add("Phát hiện host · cả kho", [("Phát hiện", len(hosts)), ("Từng tải thành công", success),
+        ("Có tài liệu", len(host_counts)), ("Miền con có tài liệu", len(host_counts)-int(bool(root_docs)))])
+    add("Khả năng truy cập gần nhất", availability.most_common(), ("Trạng thái", "Host"))
+    quality_rows = [(quality, counts["hosts"], counts["with_docs"], counts["docs"])
+                    for quality, counts in suitability.items()]
+    add("Mức phù hợp và tài liệu", sorted(quality_rows, key=lambda row: (-row[3], row[0])),
+        ("Đánh giá", "Host", "Có tài liệu", "Tài liệu"))
+    leaders = sorted(host_counts.items(), key=lambda row: (-row[1], row[0]))[:10]
+    add("Host có nhiều tài liệu nhất", [(host, count, round(host_lengths[host]/count)) for host, count in leaders],
+        ("Host", "Tài liệu", "Ký tự TB"))
+    add("Tất cả host", sorted(hosts, key=lambda row: (-row[5], row[0])),
+        ("Host", "Truy cập", "Phù hợp", "HTTP cuối", "Kết quả cuối", "Tài liệu"), detail=True)
+    return [(fmt(attempts), "lượt thử"), (fmt(html), "trang HTML"), (fmt(stored), "lượt lưu"),
+            (fmt(len(host_counts)), "host có tài liệu")]
 
 
 def lucene(add):
     jar = Path.home()/".m2/repository/org/apache/lucene/lucene-core/10.6.0/lucene-core-10.6.0.jar"
-    directory = BE/"data/lucene-index"
+    directory = BE/"data/lucene-index-mongo"
     if not jar.is_file() or not directory.is_dir():
-        raise ValueError("Cần Lucene 10.6.0 trong Maven cache và be/data/lucene-index.")
+        raise ValueError("Cần Lucene 10.6.0 trong Maven cache và be/data/lucene-index-mongo.")
     java = os.environ.get("STATS_JAVA", "java")
     proc = subprocess.run([java, "-cp", str(jar), str(BE/"tools/IndexStats.java"), str(directory)],
                           capture_output=True, text=True, timeout=30)
@@ -180,24 +249,26 @@ td:first-child,th:first-child{text-align:left}tr:hover{background:#f1f8f7}
 
 
 def main():
-    parser = argparse.ArgumentParser(description="HUST · thống kê chỉ đọc từ SQLite, Lucene và API tìm kiếm")
-    parser.add_argument("--db", type=Path, default=BE/"data/snapshots/hust_search.sqlite")
+    parser = argparse.ArgumentParser(description="HUST · thống kê từ bản xuất MongoDB, Lucene và API tìm kiếm")
+    parser.add_argument("--snapshot", type=Path, help="Thư mục bản xuất MongoDB, mặc định dùng bản mới nhất")
     parser.add_argument("--html", type=Path, help="Xuất báo cáo .html độc lập")
     parser.add_argument("--hosts", action="store_true", help="In toàn bộ host ra terminal")
     parser.add_argument("--lucene", action="store_true", help="Đọc chỉ mục bằng JDK 25 và Maven cache")
     parser.add_argument("--search", action="store_true", help="Đo 30 GET /api/search trên localhost, gồm 5 lần làm nóng")
     args = parser.parse_args()
-    path = args.db.resolve(strict=True)
-    if args.html and (args.html.suffix.lower() != ".html" or args.html.resolve() == path):
+    snapshot = args.snapshot or latest_snapshot()
+    if snapshot is None or not snapshot.is_dir():
+        parser.error("Chọn thư mục bản xuất đã hoàn tất bằng --snapshot")
+    path = snapshot.resolve()
+    if args.html and args.html.suffix.lower() != ".html":
         parser.error("Chọn tệp .html riêng cho báo cáo")
     sections = []
     def add(title, rows, labels=("Chỉ số","Giá trị"), *, detail=False):
         sections.append((title, rows, labels, detail))
-    with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("BEGIN")
-        cards = collect(db, path, add)
-    db.close()
+    try:
+        cards = collect(path, add)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(str(exc))
     errors = []
     for enabled, fn in [(args.lucene,lucene),(args.search,benchmark)]:
         if enabled:
@@ -235,4 +306,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     main()

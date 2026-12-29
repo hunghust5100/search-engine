@@ -1,24 +1,11 @@
 spring:
   application:
     name: search
-  datasource:
-    url: jdbc:sqlite:../data/db/hust_search.sqlite
-    driver-class-name: org.sqlite.JDBC
-    hikari:
-      maximum-pool-size: 1
-      data-source-properties:
-        journal_mode: WAL
-        busy_timeout: 10000
-        foreign_keys: true
-  sql:
-    init:
-      mode: always
-      schema-locations: classpath:db/schema-sqlite.sql
-  jpa:
-    database-platform: org.hibernate.community.dialect.SQLiteDialect
-    hibernate:
-      ddl-auto: none
-    open-in-view: false
+  mongodb:
+    uri: "${MONGODB_URI:mongodb://localhost:27017/hust_search?replicaSet=rs0&directConnection=true}"
+  data:
+    mongodb:
+      auto-index-creation: true
 
 server:
   port: 8080
@@ -27,7 +14,7 @@ app:
   search:
     enhanced: true
     lucene:
-      index-dir: ../data/lucene-index
+      index-dir: ../data/lucene-index-mongo
     indexer:
       interval-ms: 10000
       batch-size: 100
@@ -36,7 +23,7 @@ app:
       annotators:
         - wseg
     crawler:
-      snapshot-dir: ../data/snapshots
+      snapshot-dir: ../data/mongo-snapshots
       seed-urls:
         - https://hust.edu.vn
       allowed-domain-suffix: hust.edu.vn
@@ -44,7 +31,7 @@ app:
       blocked-hosts: []
       minimum-quality-samples: 5
       minimum-useful-ratio: 0.20
-      max-pages: 20000
+      max-pages: 30000
       max-depth: 20
       max-duration-minutes: 480
       threads: 8

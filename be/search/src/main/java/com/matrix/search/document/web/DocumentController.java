@@ -55,7 +55,7 @@ public class DocumentController {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(100, Math.max(1, size));
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "id"));
-        Page<WebDocument> result = repository.findAll(pageable);
+        Page<WebDocument> result = repository.findPageWithoutOutgoingLinks(pageable);
         return ResponseEntity.ok(result.map(DocumentDto::fromEntity));
     }
 

@@ -30,6 +30,7 @@ public final class LuceneDocumentMapper {
         document.add(new StringField(LuceneFields.SUBDOMAIN, source.getSubdomain(), Store.YES));
         document.add(new TextField(LuceneFields.TITLE, title, Store.YES));
         document.add(new TextField(LuceneFields.DESCRIPTION, description, Store.YES));
+        document.add(new StoredField(LuceneFields.CONTENT_LEAD, LuceneFields.contentLead(content)));
         document.add(new TextField(LuceneFields.CONTENT, content, Store.YES));
         document.add(new TextField(LuceneFields.TITLE_FOLDED, title, Store.NO));
         document.add(new TextField(LuceneFields.DESCRIPTION_FOLDED, description, Store.NO));

@@ -4,6 +4,8 @@ be/data/db/*
 be/data/snapshots/.crawl-export-*/
 be/data/lucene-index/*
 !be/data/lucene-index/.gitkeep
+be/data/lucene-index-mongo/
+be/data/mongo-snapshots/
 be/data/raw-docs/*
 !be/data/raw-docs/.gitkeep
 

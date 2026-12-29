@@ -17,7 +17,7 @@ import java.nio.file.Paths;
 @Configuration
 public class LuceneConfig {
 
-    @Value("${app.search.lucene.index-dir:../data/lucene-index}")
+    @Value("${app.search.lucene.index-dir:../data/lucene-index-mongo}")
     private String indexDir;
 
     @Bean(destroyMethod = "close")

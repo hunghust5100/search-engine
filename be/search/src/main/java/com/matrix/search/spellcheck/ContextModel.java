@@ -5,6 +5,7 @@ import com.matrix.search.nlp.normalizer.VietnameseTextNormalizer;
 import org.apache.lucene.index.DirectoryReader;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -15,9 +16,9 @@ import java.util.regex.Pattern;
 /** Counts contiguous syllables within individual fields. Published with the spelling snapshot. */
 final class ContextModel {
     private static final Set<String> FIELDS = Set.of(
-            LuceneFields.TITLE, LuceneFields.DESCRIPTION, LuceneFields.CONTENT);
+            LuceneFields.TITLE, LuceneFields.DESCRIPTION, LuceneFields.CONTENT_LEAD);
+    private static final Set<String> LEGACY_CONTENT = Set.of(LuceneFields.CONTENT);
     private static final Pattern TOKEN = Pattern.compile("[\\p{IsLatin}]+|[^\\s\\p{IsLatin}]");
-    private static final int LEAD_LENGTH = 512;
     private record Word(String text, String plain) {
         Word(String text) {
             this(text, VietnameseTextNormalizer.removeAccents(text));
@@ -35,16 +36,19 @@ final class ContextModel {
             var live = leaf.reader().getLiveDocs();
             var fields = leaf.reader().storedFields();
             for (int id = 0; id < leaf.reader().maxDoc(); id++) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Spelling context scan interrupted");
+                }
                 if (live != null && !live.get(id)) continue;
                 var doc = fields.document(id, FIELDS);
                 model.collect(doc.get(LuceneFields.TITLE), 3, spellings);
                 model.collect(doc.get(LuceneFields.DESCRIPTION), 1, spellings);
-                // Bound the context model for long pages. Unigram counts still use the whole body.
-                String body = doc.get(LuceneFields.CONTENT);
-                if (body != null && body.length() > LEAD_LENGTH) {
-                    body = body.substring(0, Math.max(0, body.lastIndexOf(' ', LEAD_LENGTH)));
+                String lead = doc.get(LuceneFields.CONTENT_LEAD);
+                if (lead == null) {
+                    // Commits made before the lead was stored remain readable.
+                    lead = LuceneFields.contentLead(fields.document(id, LEGACY_CONTENT).get(LuceneFields.CONTENT));
                 }
-                model.collect(body, 1, spellings);
+                model.collect(lead, 1, spellings);
             }
         }
         return model;

@@ -8,18 +8,18 @@ Hệ thống tìm kiếm toàn văn (Full-text Search Engine) thu thập dữ li
 - **Apache Lucene 10.6.0** (`lucene-core`, `lucene-analysis-common`, `lucene-queryparser`, `lucene-highlighter`)
 - **VnCoreNLP 1.2** (tách từ tiếng Việt `wseg`)
 - **Jsoup 1.24.1** (crawl & parse HTML)
-- **SQLite** + **Spring Data JPA** và **Spring JDBC** (tài liệu, tiến trình thu thập và thống kê tên miền)
+- **MongoDB 8.0** + **Spring Data MongoDB** (tài liệu, tiến trình thu thập và thống kê tên miền)
 - **SpringDoc OpenAPI** (Swagger UI)
 
 ## Cấu trúc thư mục
 
 ```text
 SearchEngine/
+├── compose.yaml                # MongoDB replica set cho môi trường local
 ├── be/
-│   ├── data/                   # Dữ liệu runtime (được ignore bởi git)
-│   │   ├── db/                 # Cơ sở dữ liệu SQLite
-│   │   ├── lucene-index/       # Thư mục lưu inverted index của Lucene
-│   │   └── raw-docs/           # Snapshot tài liệu thô (nếu cần)
+│   ├── data/
+│   │   ├── lucene-index-mongo/ # Chỉ mục Lucene của cơ sở dữ liệu MongoDB
+│   │   └── mongo-snapshots/    # Bản xuất MongoDB và CSV của mỗi lượt hoàn tất
 │   ├── models/
 │   │   └── vncorenlp/          # VnCoreNLP-1.2.jar và thư mục models/
 │   └── search/                 # Project Spring Boot chính
@@ -37,24 +37,32 @@ SearchEngine/
 
 ## Hướng dẫn chạy Backend
 
-```bash
-cd be/search
-mvn clean install
-mvn spring-boot:run
+Mở Docker Desktop và dùng JDK 25. Chạy các lệnh sau bằng PowerShell từ thư mục gốc của dự án.
+
+```powershell
+docker compose up -d --wait mongo
+Set-Location .\be\search
+.\mvnw.cmd clean spring-boot:run
 ```
 
-- Mở [Matrix Search](http://localhost:8080/) để tìm kiếm.
-- [Giao diện mô phỏng Google](http://localhost:8080/google) tìm trên cùng kho dữ liệu HUST. Các liên kết dịch vụ Google mở trang bên ngoài.
-- Truy cập trực tiếp [trang quản trị](http://localhost:8080/admin) để dùng bộ lọc, chủ đề, quản lý tài liệu, thu thập, tên miền, chỉ mục, tài liệu API và cài đặt. Trang này chưa yêu cầu đăng nhập.
-- Maven sao chép giao diện từ `fe/` vào tài nguyên tĩnh khi build. Khi phát triển có thể mở trực tiếp `fe/index.html` hoặc `fe/admin.html`.
-- **Swagger UI**: `http://localhost:8080/swagger-ui.html`
-- **SQLite** lưu dữ liệu tại `be/data/db/hust_search.sqlite` khi khởi động từ `be/search`.
+- Mở [Matrix Search](http://localhost:8080/) để tìm kiếm trên kho dữ liệu HUST. Trang [Google](http://localhost:8080/google) dùng cùng kho dữ liệu.
+- Mở [trang quản trị](http://localhost:8080/admin) để quản lý tài liệu, thu thập, tên miền và chỉ mục. Mục **Làm sạch HTML** nằm trong **Tài liệu**. Trang quản trị hiện mở trực tiếp.
+- Maven sao chép giao diện từ `fe/` vào tài nguyên tĩnh khi build. Khi phát triển, có thể mở trực tiếp `fe/index.html` hoặc `fe/admin.html`. Đổi địa chỉ backend trong **Cài đặt** trên trang quản trị.
+- [Swagger UI](http://localhost:8080/swagger-ui.html)
+- `spring-boot:run` và `test` tự bật mô-đun `jdk.incubator.vector` của JDK 25. `spring-boot:run` giữ trình biên dịch C2 của HotSpot để Lucene có thể dùng SIMD. Khi bật thành công, Lucene ghi `Java vector incubator API enabled` cùng độ rộng vector.
+- MongoDB lưu dữ liệu trong volume `mongo-data`. Backend mặc định dùng `mongodb://localhost:27017/hust_search?replicaSet=rs0&directConnection=true`. Đặt `$env:MONGODB_URI` trước khi chạy backend nếu dùng replica set khác. Ứng dụng cần replica set để lưu thay đổi tài liệu và tiến trình thu thập bằng giao dịch MongoDB.
+- Mỗi cơ sở dữ liệu MongoDB cấp quyền ghi cho một backend. Backend gia hạn quyền mỗi 20 giây theo giờ máy chủ MongoDB. Nếu tiến trình thoát đột ngột, quyền hết hạn sau tối đa 2 phút kể từ lần gia hạn cuối. Tệp `backend.lock` bảo vệ thư mục Lucene khi hai tiến trình dùng cùng đường dẫn.
+- Các tệp SQLite, CSV và chỉ mục Lucene cũ vẫn nằm ở đường dẫn trước đây. Backend MongoDB bắt đầu với bộ dữ liệu riêng.
+
+### Chạy kiểm thử
+
+Chạy `.\mvnw.cmd test` từ `be/search`. Các kiểm thử tích hợp tự tạo cơ sở dữ liệu riêng trên replica set local và bỏ qua nhóm này nếu replica set mặc định chưa chạy. Có thể đặt `$env:TEST_MONGODB_URI = 'mongodb://localhost:27017/?replicaSet=rs0&directConnection=true'` để chỉ định replica set dùng cho kiểm thử. Nếu đã đặt biến này, kết nối thất bại sẽ làm kiểm thử báo lỗi.
 
 ### Xếp hạng và đánh giá
 
-Mặc định `app.search.enhanced=true` bật BM25 theo trường, truy vấn thích ứng, ưu tiên cụm từ, mở rộng từ viết tắt và PageRank. Chỉ mục Lucene cũ dùng được ngay. Crawler lưu liên kết vào SQLite từ lần thu thập tiếp theo. Khi chưa có đồ thị, hệ thống chỉ dùng điểm văn bản. Đặt `app.search.enhanced=false` rồi khởi động lại để dùng cách xếp hạng cũ.
+Mặc định `app.search.enhanced=true` bật BM25 theo trường, truy vấn thích ứng, ưu tiên cụm từ, mở rộng từ viết tắt và PageRank. Crawler lưu liên kết đi ra trong MongoDB. PageRank cập nhật nền khi backend sẵn sàng và sau khi lượt thu thập kết thúc. Tìm kiếm dùng điểm PageRank gần nhất đã tính xong hoặc chỉ dùng điểm văn bản trong thời gian chuẩn bị mô hình đầu tiên. Đặt `app.search.enhanced=false` rồi khởi động lại để dùng cách xếp hạng cũ.
 
-Từ `be/search`, chạy `mvn -Dtest=SearchEvaluation test` để so sánh NDCG@10, MRR và Precision@10 trên chỉ mục hiện có. Xem [phương pháp, dữ liệu gán nhãn và kết quả từng truy vấn](be/search/evaluation/README.md).
+Từ `be/search`, chạy `.\mvnw.cmd '-Dtest=SearchEvaluation' test` để so sánh NDCG@10, MRR và Precision@10 trên chỉ mục hiện có. Xem [phương pháp, dữ liệu gán nhãn và kết quả từng truy vấn](be/search/evaluation/README.md).
 
 ### Gợi ý chính tả trong Matrix Search
 
@@ -65,43 +73,40 @@ Bộ sửa chính tả xét cả tiếng đứng trước và đứng sau. Ví d
 - [ContextModel](be/search/src/main/java/com/matrix/search/spellcheck/ContextModel.java) đếm các cụm hai tiếng (Bigram) và ba tiếng (Trigram) trong tiêu đề, mô tả và phần đầu nội dung của tài liệu còn hiệu lực. Mô hình có cả phiên bản giữ dấu và bỏ dấu.
 - [QuerySpellChecker](be/search/src/main/java/com/matrix/search/spellcheck/QuerySpellChecker.java) kết hợp độ gần chính tả, tần suất của tiếng và các cụm khớp với ngữ cảnh. Một tiếng đã có trong từ điển chỉ được đề xuất thay thế khi ngữ cảnh gốc yếu và cụm thay thế có đủ bằng chứng. Với từ lạ thiếu ngữ cảnh, hệ thống dùng cách chấm điểm từng tiếng trước đây.
 - Chỉ sửa tiếng viết thường gồm 3–32 chữ cái Latin. Giữ nguyên khoảng trắng, tên viết hoa, mã ngành và số. Bỏ qua truy vấn dài hơn 256 ký tự hoặc có ký hiệu cú pháp Lucene như dấu ngoặc kép, dấu hai chấm hay dấu gạch nối.
-- Từ điển và mô hình nằm trong bộ nhớ. Lượt gợi ý đầu tiên sau khi khởi động hoặc đổi phiên bản chỉ mục có thể chậm hơn vì phải tạo lại dữ liệu. Có thể dùng ngay chỉ mục hiện có. Chi tiết cách tính điểm nằm ở mục 8 của [mô hình tìm kiếm](MO_HINH_SEARCH.txt).
-
-### Chuyển dữ liệu từ H2 và sao lưu SQLite
-
-Chạy các lệnh PowerShell sau từ `be/search` với JDK 25. Nếu đang dùng H2, dừng ứng dụng cũ và chạy lệnh chuyển dữ liệu trước lần thu thập đầu tiên bằng SQLite. Với dự án mới, Spring Boot tự tạo cơ sở dữ liệu khi khởi động.
-
-```powershell
-.\mvnw.cmd -Ph2-migration '-Dexec.mainClass=com.matrix.search.storage.DatabaseTool' '-Dexec.args=migrate-h2 ../data/db/hust_search.mv.db ../data/db/hust_search.sqlite' compile exec:java
-```
-
-Công cụ mở nguồn H2 ở chế độ chỉ đọc, chuyển tài liệu và kiểm tra từng trường. Nếu đích đã có tài liệu, công cụ đối chiếu chúng với nguồn và dừng khi phát hiện khác biệt. Các tài liệu cũ cung cấp lịch sử tên miền. Chỉ các lượt thu thập chạy trên phiên bản SQLite mới có dữ liệu để tiếp tục sau khi dừng.
+- Từ điển và mô hình được cập nhật nền theo bản ghi Lucene. Tìm kiếm dùng mô hình gần nhất đã tạo xong. Gợi ý có thể chưa có khi backend mới khởi động hoặc dữ liệu vừa thay đổi. Chỉ mục mới lưu riêng đoạn đầu dùng cho mô hình. Chi tiết cách tính điểm nằm ở mục 8 của [mô hình tìm kiếm](MO_HINH_SEARCH.txt).
 
 ### Tự động xuất dữ liệu sau khi thu thập
 
-Khi crawler chuyển sang `COMPLETED`, hệ thống lập chỉ mục cho các tài liệu còn chờ rồi tự động cập nhật hai tệp trong `be/data/snapshots/`. Có thể đổi thư mục đích bằng `app.search.crawler.snapshot-dir`.
+Khi crawler lưu `COMPLETED`, MongoDB cũng ghi công việc xuất dữ liệu cho chính `runId` đó. Backend lập chỉ mục cho các tài liệu còn chờ rồi công bố bản xuất tại `be/data/mongo-snapshots/crawl-<runId>/`. Có thể đổi đường dẫn bằng `app.search.crawler.snapshot-dir`.
 
-- `hust_search.sqlite` là bản sao toàn bộ cơ sở dữ liệu, bao gồm tài liệu từ các lượt trước và tiến trình thu thập.
-- `documents.csv` được xuất từ chính bản sao đó, gồm toàn bộ tài liệu trong bảng `web_documents`.
+- Mỗi tệp `.jsonl` chứa một collection dạng MongoDB Extended JSON. Bản xuất gồm toàn bộ tài liệu và liên kết đi ra, bộ đếm ID, dữ liệu tên miền, thời hạn chờ theo host và tiến trình của lượt vừa hoàn tất. Lịch sử của các lượt trước vẫn nằm trong MongoDB và các bản sao trước đó.
+- `documents.csv` chứa cùng các tài liệu trong `web_documents.jsonl`, gồm nội dung đã làm sạch. Tệp dùng UTF-8 có BOM. Các ô dễ bị hiểu là công thức được thêm dấu nháy đơn ở đầu.
+- `snapshot.json` ghi `runId` và thời điểm xuất. Backend công bố cả thư mục cùng lúc và dùng lại bản xuất hợp lệ có cùng `runId` nếu bị gián đoạn trước khi xác nhận trong MongoDB.
 
-Chờ `GET /api/index/status` trả về `state = IDLE` và `exportPending = false` trước khi sử dụng hai tệp. Trong lúc xuất, hệ thống hiển thị `EXPORTING` và tạm khóa nút bắt đầu lượt mới. Bạn vẫn có thể tìm kiếm. Nếu thấy `EXPORT_FAILED`, hãy kiểm tra nhật ký máy chủ, đóng các tệp đang mở và dùng lệnh xuất thủ công bên dưới.
+Kiểm tra `GET /api/crawler/status` cho đúng `runId` và chờ `COMPLETED` với `exportPending = false`. Trong thời gian hoàn tất, trang Crawler tạm khóa bắt đầu và tiếp tục. Trang Chỉ mục hiển thị ID lượt đang chờ xuất. Backend thử lại theo chu kỳ kiểm tra chỉ mục và sau mỗi lần khởi động. Nếu lỗi lặp lại, kiểm tra nhật ký và dung lượng đĩa. Có thể nhấn **Lập chỉ mục tài liệu chờ** để thử lại ngay.
 
-Lượt bị dừng, gián đoạn hoặc thất bại sẽ giữ nguyên bản sao trước đó. Khi bạn tiếp tục và hoàn thành lượt thu thập, hệ thống mới xuất dữ liệu. Việc khởi động máy chủ hoặc lập lại chỉ mục riêng lẻ không kích hoạt xuất. Ứng dụng không tự commit hay đẩy dữ liệu lên GitHub.
+Lượt bị dừng, gián đoạn hoặc thất bại sẽ xuất dữ liệu khi được tiếp tục đến `COMPLETED`. Backend giữ lại các bản xuất đã công bố. Khi cần giải phóng dung lượng, hãy kiểm tra bản sao lưu và khả năng khôi phục trước khi lưu trữ hoặc dọn các thư mục cũ.
 
-### Xuất thủ công
+### Thống kê từ bản xuất
 
-Để sao lưu hoặc xuất dữ liệu, chọn tên tệp mới cho mỗi lần chạy. Ví dụ sau tạo bản sao SQLite rồi xuất CSV từ chính bản sao đó.
+Chạy từ thư mục gốc với Python 3. Công cụ mặc định đọc bản xuất mới nhất. Dùng `--snapshot` để chọn một thư mục `crawl-*` khác, `--lucene` để đọc chỉ mục trên máy và `--search` để đo tìm kiếm trên backend đang chạy.
+
+```powershell
+python .\be\tools\crawl_stats.py --html .\crawl-stats.html
+```
+
+### Sao lưu MongoDB thủ công
+
+Dừng backend để chốt tiến trình đang lưu, giữ MongoDB chạy và thực hiện từ thư mục gốc. Bản sao sau đây gồm dữ liệu và các chỉ mục MongoDB của cơ sở dữ liệu local mặc định.
 
 ```powershell
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = "../data/db/backup-$stamp.sqlite"
-$csv = "../data/db/documents-$stamp.csv"
-.\mvnw.cmd '-Dexec.mainClass=com.matrix.search.storage.DatabaseTool' "-Dexec.args=backup ../data/db/hust_search.sqlite $backup" compile exec:java
-.\mvnw.cmd '-Dexec.mainClass=com.matrix.search.storage.DatabaseTool' "-Dexec.args=export-documents $backup $csv" compile exec:java
+$archive = "hust-search-$stamp.archive.gz"
+docker compose exec -T mongo mongodump --db hust_search --archive="/tmp/$archive" --gzip
+docker compose cp "mongo:/tmp/$archive" "./be/data/$archive"
 ```
 
-- Bản sao SQLite chứa tài liệu, lịch sử tên miền và tiến trình thu thập đã lưu. Để kiểm tra hoặc khôi phục, dừng ứng dụng, sao chép bản sao sang một đường dẫn mới và đặt `$env:SPRING_DATASOURCE_URL = 'jdbc:sqlite:../data/db/restored.sqlite'` trước khi khởi động. Tệp chỉ mục Lucene nằm riêng tại `be/data/lucene-index`. Dùng chỉ mục tương ứng với bản sao hoặc tạo lại chỉ mục từ dữ liệu đã khôi phục.
-- CSV chứa toàn bộ cột của bảng `web_documents`, gồm cả nội dung đã làm sạch. Tệp dùng UTF-8 có BOM và thêm dấu nháy đơn trước giá trị có thể bị bảng tính hiểu là công thức.
+Dùng `mongorestore` với tệp archive. Có thể nhập từng collection từ bản xuất tự động bằng `mongoimport`, với tên collection cùng tên tệp trước `.jsonl`. Hãy nhập vào một cơ sở dữ liệu mới, trỏ `MONGODB_URI` đến cơ sở dữ liệu đó rồi khởi động backend cùng một thư mục Lucene trống qua `APP_SEARCH_LUCENE_INDEX_DIR`. Backend tạo chỉ mục MongoDB và lập lại chỉ mục tìm kiếm từ tài liệu đã nhập.
 
 ## Crawler module
 
@@ -109,11 +114,13 @@ The crawler collects HTML pages from `hust.edu.vn` and its subdomains (`*.hust.e
 
 **URL filtering** — only `http(s)` URLs on the allowed domain or its subdomains enter the crawl frontier. The crawler preserves escaped path characters and trailing slashes, lowercases the scheme and host, and removes fragments, default ports, and known tracking parameters. Non-HTML assets such as PDFs, images, and archives are skipped. Each page redirect is checked and queued at the source page's depth, subject to the same domain and robots rules and fetch budget.
 
-**robots.txt** — the crawler caches rules per origin for each run. The longest matching rule wins, with support for `*` and `$` and priority for an `Allow` rule of equal length. A missing file permits crawling. Access denials, rate limits, server errors, and network errors block crawling for that origin. Redirects for robots files are limited to the allowed domain and its subdomains.
+**robots.txt** — the longest matching rule wins, with support for `*` and `$` and priority for an `Allow` rule of equal length. A missing file permits crawling. Access denials block pages for that origin. Transient failures also block pages while rules are unknown and retry after at least 60 seconds or a longer `Retry-After`. After three transient failures in one start or resume, the host's queued URLs wait for the next resume. Robots requests, including redirects, share the hostname's dispatch limits with page requests.
 
-**Scheduling** — workers rotate among hosts that are ready to fetch and take URLs in discovery order within each host. Each host has at most one fetch in flight and waits at least `delay-ms` (or the longer robots `Crawl-delay`) between page requests.
+**Scheduling** — workers rotate among ready hosts. Each hostname has at most one HTTP request in flight and waits at least the configured delay or a longer robots `Crawl-delay`. MongoDB stores the queue. The scheduler keeps up to 1,024 queued and active tasks in memory and refills in windows of up to 128 tasks. A host in cooldown can wait in MongoDB while other hosts continue.
 
-**Rate limits** — an HTTP 429 or a 503 with `Retry-After` pauses page requests to that host. The crawler retries the affected URL once, subject to the remaining page-fetch budget. For a 429 without a usable `Retry-After` value the pause is one minute.
+**Rate limits** — HTTP 429 and HTTP 503 with `Retry-After` increase the delay for the affected host and keep other hosts eligible for requests. The adaptive delay starts at twice the larger of one second and the host's minimum delay, doubles on each further rate limit, and caps at one minute. The crawler honors any longer configured delay, robots `Crawl-delay`, or `Retry-After`. A missing or invalid `Retry-After` uses a one-minute pause. Twelve successful, non-partial page responses reduce the adaptive delay by one level. A followed redirect keeps the current streak. A failed request resets it. Outstanding deadlines carry over to fresh runs. The crawler retries a rate-limited URL once if budget remains.
+
+**Checkpoints** — MongoDB records each fetch claim and settles its outcome, counters, host state, document, and newly discovered links in transactions. Discovery retains the shortest known depth and can reopen a page when a shorter path allows further expansion. Canonical URLs are limited to 4,096 bytes. Each response can contribute up to 8,192 child URLs and an estimated 2 MiB of frontier entries. Database commands batch discovery by count and encoded size. The durable queue and counters are used to resume interrupted runs.
 
 ### Crawler REST API
 
@@ -140,23 +147,56 @@ For a smaller run limited to two hosts, use this example request body. Omitted f
 }
 ```
 
-The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COMPLETED`, `STOPPED`, `FAILED`) and the effective run parameters. `pageFetchAttempts` counts budget slots claimed, including redirects and retries, and `pageRequestsBackedOff` counts rate-limited responses. `pagesCrawled` counts parsed HTML, `pagesFailed` counts rejected or failed fetches, and `pagesStored` counts successful saves or updates. `pagesSkippedContent` and `pagesFailedPersistence` track why fetched pages did not reach storage. Frontier counters include `urlsDiscovered`, `urlsQueued`, and `urlsSkippedRobots`.
+The status response reports the run `state` (`IDLE`, `RUNNING`, `STOPPING`, `COMPLETED`, `STOPPED`, `FAILED`) and the effective run parameters. `pageFetchAttempts` counts claimed page attempts, including redirects and retries. Interrupted claims stay charged because their requests may have reached the origin. `interruptedFetchAttempts` counts the claims recovered without a recorded outcome. Robots requests use separate accounting. `pageRequestsBackedOff` counts rate-limited page responses. `pagesCrawled` counts parsed HTML, `pagesFailed` counts rejected or failed fetches, and `pagesStored` counts successful saves or updates. Frontier counters include `urlsDiscovered`, `urlsQueued`, and `urlsSkippedRobots`.
+
+Trong khi chạy, backend ghi `Crawl diagnostics` mỗi 30 giây và khi kết thúc. Số lượt thử và lượt đã xử lý tính từ lần bắt đầu hoặc tiếp tục gần nhất. Nhật ký cũng ghi tốc độ trong kỳ, số host sẵn sàng, đang tải hoặc đang chờ, thời gian chờ của worker và độ trễ ghi MongoDB. Dòng `Crawl host throttled` ghi tên host, mã HTTP, mức tăng độ trễ và thời gian chờ khi mức phạt tăng. Dùng `GET /api/crawler/status` để xem số liệu cộng dồn của cả lượt thu thập.
 
 ### Stopping and resuming
 
-The crawler saves the run ID, effective settings, queue, visited URLs, counters, and host cooldowns in SQLite. After a stop or backend restart, check `resumable` on the latest run. Resume keeps the same `runId`. Starting a fresh crawl creates a new run with a new budget and replaces the previous resume point. The crawler can fetch an interrupted request again, and saves documents by canonical URL.
+The crawler saves the run ID, effective settings, queue, visited URLs, counters, and host cooldowns in MongoDB. If MongoDB is unavailable when the workers exit, the backend reconciles their terminal checkpoint after the connection returns. After a stop or backend restart, check `resumable` on the latest run. Resume keeps the same `runId` and uses the remaining attempt budget. Starting a fresh crawl creates a new run with a new budget and replaces the previous resume point. A new attempt for an interrupted URL uses a budget slot.
 
-Choose **Tiếp tục** in the crawler panel to resume. Only one backend can own a database at a time. The adjacent `.crawler.lock` file can remain after the process exits. Its operating system lock is released automatically.
-
-In PowerShell, with the backend running, use the following commands individually.
+Choose **Tiếp tục** in the crawler panel to resume. From a PowerShell window connected to the running backend, check the status before resuming an interrupted run.
 
 ```powershell
-$api = 'http://127.0.0.1:8080/api/crawler'
-Invoke-RestMethod -Method Post -Uri "$api/start" -ContentType 'application/json' -Body '{}'
-Invoke-RestMethod -Method Post -Uri "$api/stop"
-Invoke-RestMethod -Uri "$api/status"
-Invoke-RestMethod -Method Post -Uri "$api/resume"
-Invoke-RestMethod -Uri "$api/domains"
+$api = 'http://127.0.0.1:8080/api'
+$crawl = Invoke-RestMethod "$api/crawler/status"
+if ($crawl.resumable) {
+    Invoke-RestMethod -Method Post "$api/crawler/resume"
+}
+```
+
+### Chạy thử 500 lượt rồi chạy mặc định 30.000 lượt
+
+Mở cửa sổ PowerShell khác khi backend đã chạy. Tạo một lượt nhỏ với tối đa 500 lần thử tải trang. Số trang lưu thành công có thể thấp hơn vì lượt chuyển hướng, thử lại, lỗi tải và nội dung bị loại vẫn được tính vào ngân sách tải.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api'
+$started = Invoke-RestMethod -Method Post "$api/crawler/start" -ContentType 'application/json' -Body '{"maxPages":500}'
+```
+
+Theo dõi crawler, chỉ mục và bản xuất trong cùng cửa sổ. Có thể nhấn `Ctrl+C` để thoát vòng theo dõi. Để yêu cầu dừng lượt thu thập, gửi `POST /api/crawler/stop`.
+
+```powershell
+function Watch-Crawl([string]$runId) {
+    while ($true) {
+        $crawl = Invoke-RestMethod "$api/crawler/status"
+        if ($crawl.runId -ne $runId) { throw "Crawl đang hiển thị không còn là lượt $runId" }
+        $index = Invoke-RestMethod "$api/index/status"
+        Write-Host "$($crawl.state) $($crawl.pageFetchAttempts)/$($crawl.maxPages) lượt thử, $($crawl.pagesStored) lượt lưu, chỉ mục $($index.state), $($index.unindexedDocuments) tài liệu chờ"
+
+        if ($crawl.state -in 'IDLE', 'STOPPED', 'FAILED') { return }
+        if ($crawl.state -eq 'COMPLETED' -and -not $crawl.exportPending) { return }
+        Start-Sleep -Seconds 5
+    }
+}
+Watch-Crawl $started.runId
+```
+
+Khi lượt thử đã `COMPLETED` và bản xuất đã xong, gửi `{}` để bắt đầu lượt mới với ngân sách mặc định 30.000 lần thử tải. Có thể xem tiến độ qua **Crawler** và **Chỉ mục tìm kiếm** trong giao diện.
+
+```powershell
+$started = Invoke-RestMethod -Method Post "$api/crawler/start" -ContentType 'application/json' -Body '{}'
+Watch-Crawl $started.runId
 ```
 
 ### Domain selection
@@ -179,7 +219,7 @@ The crawler evaluates the fraction of assessed HTML pages that yielded searchabl
 | `blocked-hosts`              | `[]`                   | Skip these exact hosts |
 | `minimum-quality-samples`    | `5`                    | Number of content samples before evaluating a host |
 | `minimum-useful-ratio`       | `0.20`                 | Minimum fraction of samples yielding searchable documents |
-| `max-pages`                  | `20000`                | Fetch attempts per run, including redirects and retries |
+| `max-pages`                  | `30000`                | Fetch attempts per run, including redirects and retries |
 | `max-depth`                  | `20`                   | Maximum link-follow depth (0 = seed pages only)     |
 | `max-duration-minutes`       | `480`                  | Time limit per start or resume (8 hours)            |
 | `threads`                    | `8`                    | Worker threads per run                              |
@@ -198,11 +238,11 @@ Lucene lưu từng lô 100 tài liệu. Bạn có thể tìm kiếm ngay sau khi
 
 | Phương thức | API | Chức năng |
 |---|---|---|
-| GET | `/api/index/status` | Trạng thái, tổng số tài liệu, số đã lập chỉ mục, số đang chờ và lần hoàn tất gần nhất |
+| GET | `/api/index/status` | Trạng thái, số liệu gần nhất, thời điểm lấy mẫu và ID lượt thu thập đang chờ xuất |
 | POST | `/api/index/pending` | Lập chỉ mục cho tài liệu mới hoặc có nội dung thay đổi |
-| POST | `/api/index/rebuild` | Tạo lại chỉ mục từ toàn bộ tài liệu trong SQLite |
+| POST | `/api/index/rebuild` | Tạo lại chỉ mục từ toàn bộ tài liệu trong MongoDB |
 
-Hai lệnh POST trả về HTTP 202 khi được tiếp nhận hoặc 409 nếu đang có tác vụ khác. Trong lúc tạo lại chỉ mục, người dùng vẫn có thể tìm trên bản đã lưu gần nhất. Khi khôi phục cơ sở dữ liệu vào thư mục Lucene trống, hệ thống sẽ tự lập chỉ mục lại. Nếu thư mục đã có chỉ mục của một cơ sở dữ liệu khác, hãy dùng `/api/index/rebuild`.
+Hai lệnh POST trả về HTTP 202 khi được tiếp nhận hoặc 409 nếu đang có tác vụ khác. Khi tạo lại chỉ mục, backend đọc tài liệu theo luồng, công bố một commit Lucene rồi cập nhật phiên bản tài liệu theo lô. Trong thời gian đó, người dùng có thể tìm trên commit đã lưu gần nhất. Khi khôi phục cơ sở dữ liệu vào thư mục Lucene trống, hệ thống sẽ tự lập chỉ mục lại. Nếu thư mục đã có chỉ mục của một cơ sở dữ liệu khác, hãy dùng `/api/index/rebuild`.
 
 ```powershell
 $index = 'http://127.0.0.1:8080/api/index'
@@ -215,7 +255,7 @@ Invoke-RestMethod -Method Post "$index/rebuild"
 
 ## Document module
 
-Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu được từ crawler, trích xuất siêu dữ liệu (`title`, `description`), chuẩn hóa văn bản, băm SHA-256 để chống trùng lặp dữ liệu, và quản lý lưu trữ / cập nhật `WebDocument` trong cơ sở dữ liệu SQLite.
+Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu được từ crawler, trích xuất siêu dữ liệu (`title`, `description`), chuẩn hóa văn bản, băm SHA-256 để chống trùng lặp dữ liệu, và quản lý lưu trữ / cập nhật `WebDocument` trong MongoDB.
 
 ### Các thành phần chính
 
@@ -229,14 +269,14 @@ Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu đ
 2. **`HashUtils` (SHA-256 Deduplication)**:
    - Tính mã băm SHA-256 (64 ký tự hex) từ `cleanContent`.
    - **Chống trùng lặp theo URL**:
-     - Khi crawler gửi một URL đã có trong SQLite, hệ thống so sánh `contentHash` mới với `contentHash` đã lưu.
+     - Khi crawler gửi một URL đã có trong MongoDB, hệ thống so sánh `contentHash` mới với `contentHash` đã lưu.
      - **Nếu hash trùng nhau**: Nội dung trang không đổi -> Chỉ cập nhật `crawledAt`, `updatedAt`, giữ nguyên trạng thái `indexed` (tránh việc Lucene phải index lại vô ích).
      - **Nếu hash khác nhau**: Nội dung trang đã được cập nhật -> Cập nhật `title`, `description`, `cleanContent`, `contentHash`, `crawledAt`, `updatedAt` và đặt `indexed = false` để Indexer quét và cập nhật lại vào Lucene index.
    - **Chống trùng lặp theo Content**:
      - Cung cấp phương thức `findFirstByContentHash(contentHash)` để phát hiện trùng lặp nội dung giữa các URL khác nhau.
 
-3. **`WebDocumentRepository` & `DocumentServiceImpl` (SQLite & Spring Data JPA)**:
-   - Lưu trữ thực thể `WebDocument` vào SQLite (`jdbc:sqlite:../data/db/hust_search.sqlite`).
+3. **`WebDocumentRepository` & `DocumentServiceImpl` (Spring Data MongoDB)**:
+   - Lưu `WebDocument` vào collection `web_documents` với ID số và chỉ mục URL duy nhất.
    - Hỗ trợ các thao tác CRUD, phân trang, đếm tài liệu đã/chưa index.
    - Sau khi Lucene lưu thành công, `markIndexed` kiểm tra ID và thời điểm cập nhật của từng tài liệu. Nếu crawler đã lưu phiên bản mới hơn, tài liệu vẫn nằm trong hàng đợi.
 
@@ -244,7 +284,7 @@ Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu đ
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET`  | `/api/documents` | Lấy danh sách WebDocument đã lưu trong SQLite (phân trang: `page`, `size`) |
+| `GET`  | `/api/documents` | Lấy danh sách WebDocument đã lưu trong MongoDB (phân trang: `page`, `size`) |
 | `GET`  | `/api/documents/{id}` | Lấy thông tin chi tiết một WebDocument theo ID |
 | `GET`  | `/api/documents/stats` | Thống kê số lượng, trạng thái chỉ mục và dung lượng nội dung sạch (byte UTF-8) cho toàn kho và số lượng, dung lượng theo tên miền |
 | `POST` | `/api/documents/clean` | Thử nghiệm làm sạch HTML và xem mã băm SHA-256 trực tiếp (không lưu DB) |
@@ -253,7 +293,7 @@ Module `document` chịu trách nhiệm làm sạch dữ liệu HTML thô thu đ
 
 1. **Tài liệu Web (`crawler` → `document` → `indexer`)**:
    - `RawCrawledPage`: dữ liệu HTML thô crawler thu được.
-   - `WebDocument` & `DocumentService`: entity tài liệu đã làm sạch, chống trùng và giao diện lưu/đọc từ SQLite.
+   - `WebDocument` & `DocumentService`: tài liệu đã làm sạch, chống trùng và giao diện lưu/đọc từ MongoDB.
 2. **Tiếng Việt & Trường Lucene (`nlp` → `indexer` & `search`)**:
    - `LuceneFields`: hằng số tên trường Lucene (`id`, `url`, `subdomain`, `title`, `description`, `content`, `crawledAt`).
    - `VietnameseNlpService` & `VietnameseAnalyzer`: bean Lucene Analyzer dùng chung khi đánh index và tìm kiếm.

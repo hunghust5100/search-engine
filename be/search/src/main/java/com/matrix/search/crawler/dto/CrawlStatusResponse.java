@@ -16,6 +16,11 @@ public class CrawlStatusResponse {
 
     private String runId;
     private boolean resumable;
+    private boolean exportPending;
+    private String exportRunId;
+    private boolean snapshotReady;
+    private String indexerState;
+    private long unindexedDocuments;
     private CrawlState state;
     private Instant startedAt;
     private Instant finishedAt;
@@ -30,6 +35,7 @@ public class CrawlStatusResponse {
     private long pagesCrawled;
     private long pagesFailed;
     private long pageFetchAttempts;
+    private long interruptedFetchAttempts;
     private long pageRequestsBackedOff;
     private long pagesStored;
     private long pagesSkippedContent;

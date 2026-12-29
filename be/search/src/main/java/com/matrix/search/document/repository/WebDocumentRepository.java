@@ -1,43 +1,46 @@
 package com.matrix.search.document.repository;
 
 import com.matrix.search.document.entity.WebDocument;
+import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.mongodb.repository.Aggregation;
+import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Spring Data JPA repository for persisting and querying {@link WebDocument} entities.
+ * MongoDB queries for normalized web documents.
  */
-@Repository
-public interface WebDocumentRepository extends JpaRepository<WebDocument, Long> {
+public interface WebDocumentRepository extends MongoRepository<WebDocument, Long> {
+
+    String WITHOUT_OUTGOING_LINKS = "{ 'outgoingLinks': 0 }";
 
     /**
      * Find document by canonical URL.
      */
     Optional<WebDocument> findByUrl(String url);
 
-    interface DomainTotals {
-        String getSubdomain();
-        long getDocuments();
-        long getIndexedDocuments();
-        long getContentBytes();
-    }
+    record DomainTotals(@Nullable String subdomain, long documents, long indexedDocuments, long contentBytes) {}
 
-    @Query(value = """
-            SELECT subdomain, COUNT(*) AS documents, SUM(indexed) AS indexedDocuments,
-                   COALESCE(SUM(octet_length(clean_content)), 0) AS contentBytes
-            FROM web_documents
-            GROUP BY subdomain
-            ORDER BY documents DESC, subdomain
-            """, nativeQuery = true)
+    @Aggregation(pipeline = {
+            """
+            { '$group': {
+                '_id': '$subdomain',
+                'documents': { '$sum': 1 },
+                'indexedDocuments': { '$sum': { '$cond': [{ '$eq': ['$indexed', true] }, 1, 0] } },
+                'contentBytes': { '$sum': { '$strLenBytes': { '$ifNull': ['$cleanContent', ''] } } }
+            } }
+            """,
+            "{ '$project': { '_id': 0, 'subdomain': '$_id', 'documents': 1, 'indexedDocuments': 1, 'contentBytes': 1 } }",
+            "{ '$sort': { 'documents': -1, 'subdomain': 1 } }"
+    })
     List<DomainTotals> summarizeByDomain();
+
+    @Query(value = "{}", fields = WITHOUT_OUTGOING_LINKS)
+    Page<WebDocument> findPageWithoutOutgoingLinks(Pageable pageable);
 
     /**
      * Check if a document with the given URL already exists.
@@ -45,13 +48,14 @@ public interface WebDocumentRepository extends JpaRepository<WebDocument, Long> 
     boolean existsByUrl(String url);
 
     /**
-     * Find document by content SHA-256 hash (used for content deduplication across URLs).
+     * Find a document by content SHA-256 hash.
      */
     Optional<WebDocument> findFirstByContentHash(String contentHash);
 
     /**
      * Find unindexed documents ordered by ID ascending with limit/pageable.
      */
+    @Query(value = "{ 'indexed': false }", fields = WITHOUT_OUTGOING_LINKS, sort = "{ '_id': 1 }")
     List<WebDocument> findByIndexedFalseOrderByIdAsc(Pageable pageable);
 
     /**
@@ -69,10 +73,4 @@ public interface WebDocumentRepository extends JpaRepository<WebDocument, Long> 
      */
     long countByIndexedTrue();
 
-    /**
-     * A newer crawl may have replaced this snapshot while Lucene was writing it.
-     */
-    @Modifying
-    @Query("UPDATE WebDocument w SET w.indexed = true WHERE w.id = :id AND w.updatedAt = :version AND w.indexed = false")
-    int markIndexedIfCurrent(@Param("id") Long id, @Param("version") Instant version);
 }

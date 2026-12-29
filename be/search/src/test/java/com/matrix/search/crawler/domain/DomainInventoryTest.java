@@ -1,45 +1,52 @@
 package com.matrix.search.crawler.domain;
 
-import com.matrix.search.config.CrawlerConfig;
 import com.matrix.search.crawler.domain.DomainInventory.Availability;
 import com.matrix.search.crawler.domain.DomainInventory.DomainSnapshot;
 import com.matrix.search.crawler.domain.DomainInventory.Suitability;
 import com.matrix.search.crawler.dto.CrawlStartRequest;
 import com.matrix.search.crawler.filter.UrlFilter;
+import com.matrix.search.config.CrawlerConfig;
+import com.matrix.search.support.MongoIntegrationTest;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.mongodb.MongoTransactionManager;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.sqlite.SQLiteDataSource;
 
-import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Date;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class DomainInventoryTest {
+@SpringBootTest
+class DomainInventoryTest extends MongoIntegrationTest {
 
     private static final String HOST = "school.hust.edu.vn";
     private static final String RUN = "run-1";
 
-    @TempDir
-    Path tempDirectory;
-
-    private CrawlerConfig config;
     private DomainPolicy policy;
-    private JdbcTemplate jdbc;
+    @Autowired
+    private CrawlerConfig config;
+    @Autowired
+    private MongoTemplate mongo;
+    @Autowired
+    private MongoTransactionManager manager;
+    @Autowired
+    private UrlFilter filter;
+    @Autowired
     private DomainInventory inventory;
 
     @BeforeEach
     void setUp() {
-        config = new CrawlerConfig();
         policy = DomainPolicy.resolve(config, CrawlStartRequest.builder().build());
-        jdbc = openDatabase();
-        jdbc.execute("CREATE TABLE web_documents (subdomain TEXT, crawled_at TEXT)");
-        inventory = openInventory(jdbc);
+        mongo.remove(new Query(), "crawler_domains");
+        mongo.remove(new Query(), "crawler_domain_run_quality");
+        mongo.remove(new Query(), "web_documents");
     }
 
     @Test
@@ -56,9 +63,11 @@ class DomainInventoryTest {
         }
         assertThat(inventory.list().getFirst().suitability()).isEqualTo(Suitability.UNKNOWN);
 
-        DomainInventory restarted = openInventory(openDatabase());
+        DomainInventory restarted = new DomainInventory(mongo, filter, manager);
         assertThat(restarted.record(RUN, HOST, DomainOutcome.LOW_VALUE_HTML, 200, policy)).isTrue();
         assertThat(restarted.isUnsuitable(RUN, HOST)).isTrue();
+        assertThat(restarted.unsuitableHosts(RUN)).containsExactly(HOST);
+        assertThat(restarted.unsuitableHosts("run-2")).isEmpty();
         DomainSnapshot poor = restarted.list().getFirst();
         assertThat(poor.firstDiscoveredAt()).isEqualTo(discovered);
         assertThat(poor.lastSuccessfulFetchAt()).isEqualTo(poor.lastCheckedAt());
@@ -69,8 +78,11 @@ class DomainInventoryTest {
         assertThat(poor.outcomeCounts()).containsEntry(DomainOutcome.LOW_VALUE_HTML, 5L)
                 .containsEntry(DomainOutcome.ROBOTS_DENIED, 1L);
 
+        assertThat(restarted.record(RUN, HOST, DomainOutcome.USEFUL_HTML, 200, policy)).isTrue();
+        assertThat(restarted.record(RUN, HOST, DomainOutcome.USEFUL_HTML, 200, policy)).isTrue();
+        assertThat(restarted.record(RUN, HOST, DomainOutcome.NETWORK_ERROR, null, policy)).isTrue();
         restarted.finishRun(RUN);
-        assertThat(restarted.isUnsuitable(RUN, HOST)).isFalse();
+        assertThat(restarted.unsuitableHosts(RUN)).isEmpty();
         for (int sample = 0; sample < policy.minimumQualitySamples(); sample++) {
             assertThat(restarted.record("run-2", HOST, DomainOutcome.USEFUL_HTML, 200, policy)).isFalse();
         }
@@ -93,9 +105,9 @@ class DomainInventoryTest {
 
     @Test
     void includesHistoricalDocumentsWithoutInferringLiveAvailabilityOrQuality() {
-        jdbc.update("INSERT INTO web_documents VALUES (?, ?)", HOST, "2026-01-01T00:00:00.000000000Z");
-        jdbc.update("INSERT INTO web_documents VALUES (?, ?)", HOST, "2026-03-01T00:00:00.000000000Z");
-        jdbc.update("INSERT INTO web_documents VALUES (?, ?)", "example.org", "2026-03-01T00:00:00.000000000Z");
+        storeHistoricalDocument(1L, "  SCHOOL.HUST.EDU.VN  ", "2026-01-01T00:00:00Z");
+        storeHistoricalDocument(2L, HOST, "2026-03-01T00:00:00Z");
+        storeHistoricalDocument(3L, "example.org", "2026-03-01T00:00:00Z");
 
         assertThat(inventory.list()).singleElement().satisfies(snapshot -> {
             assertThat(snapshot.host()).isEqualTo(HOST);
@@ -110,7 +122,7 @@ class DomainInventoryTest {
 
     @Test
     void rollsDiscoveryAndEvaluationBackWithTheFrontierTransaction() {
-        TransactionTemplate frontier = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        TransactionTemplate frontier = new TransactionTemplate(manager);
         frontier.executeWithoutResult(status -> {
             inventory.discover(HOST);
             inventory.record(RUN, HOST, DomainOutcome.LOW_VALUE_HTML, 200, policy);
@@ -119,18 +131,11 @@ class DomainInventoryTest {
 
         assertThat(inventory.list()).isEmpty();
         assertThat(inventory.isUnsuitable(RUN, HOST)).isFalse();
+        assertThat(inventory.unsuitableHosts(RUN)).isEmpty();
     }
 
-    private JdbcTemplate openDatabase() {
-        SQLiteDataSource dataSource = new SQLiteDataSource();
-        dataSource.setUrl("jdbc:sqlite:" + tempDirectory.resolve("inventory.db"));
-        return new JdbcTemplate(dataSource);
-    }
-
-    private DomainInventory openInventory(JdbcTemplate database) {
-        DomainInventory instance = new DomainInventory(database, new UrlFilter(config),
-                new DataSourceTransactionManager(database.getDataSource()));
-        instance.initialize();
-        return instance;
+    private void storeHistoricalDocument(long id, String host, String crawledAt) {
+        mongo.insert(new Document("_id", id).append("url", "https://" + host.trim() + "/" + id)
+                .append("subdomain", host).append("crawledAt", Date.from(Instant.parse(crawledAt))), "web_documents");
     }
 }

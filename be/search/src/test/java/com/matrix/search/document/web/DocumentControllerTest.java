@@ -13,14 +13,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -54,7 +58,7 @@ class DocumentControllerTest {
                 .updatedAt(Instant.now())
                 .build();
 
-        when(repository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(doc)));
+        when(repository.findPageWithoutOutgoingLinks(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(doc)));
 
         ResponseEntity<?> response = controller.getDocuments(0, 10);
         assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -70,14 +74,22 @@ class DocumentControllerTest {
     }
 
     @Test
+    void documentDetailsDoNotExposeOutgoingLinks() {
+        WebDocument document = WebDocument.builder().id(1L).url("https://hust.edu.vn")
+                .outgoingLinks(Set.of("https://hust.edu.vn/linked-page")).build();
+        when(documentService.findById(1L)).thenReturn(Optional.of(document));
+        var detail = JsonMapper.builder().build().valueToTree(controller.getDocumentById(1L).getBody());
+
+        assertTrue(detail.has("url"));
+        assertFalse(detail.has("outgoingLinks"));
+    }
+
+    @Test
     void getStatsReturnsCorrectCounts() {
-        var row = mock(WebDocumentRepository.DomainTotals.class);
-        when(row.getSubdomain()).thenReturn("hust.edu.vn");
-        when(row.getDocuments()).thenReturn(100L);
-        when(row.getIndexedDocuments()).thenReturn(85L);
-        when(row.getContentBytes()).thenReturn(1234L);
+        var row = new WebDocumentRepository.DomainTotals("hust.edu.vn", 100, 85, 1234);
         when(repository.summarizeByDomain()).thenReturn(List.of(row));
-        controller = new DocumentController(new DocumentServiceImpl(repository, htmlCleaner), repository, htmlCleaner);
+        var service = new DocumentServiceImpl(repository, htmlCleaner, mock(MongoTemplate.class));
+        controller = new DocumentController(service, repository, htmlCleaner);
 
         ResponseEntity<DocumentStatsResponse> response = controller.getStats();
         assertEquals(HttpStatus.OK, response.getStatusCode());

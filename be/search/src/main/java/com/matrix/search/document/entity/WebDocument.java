@@ -1,157 +1,59 @@
 package com.matrix.search.document.entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Convert;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.PreUpdate;
-import jakarta.persistence.Table;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
+import java.util.Set;
 
 /**
- * Normalized web document entity stored in SQLite and indexed into Apache Lucene.
+ * Normalized web document stored in MongoDB and indexed into Apache Lucene.
  */
 @Data
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-@Entity
-@Table(name = "web_documents")
+@Document(WebDocument.COLLECTION)
+@CompoundIndex(name = "indexed_id", def = "{'indexed': 1, '_id': 1}")
 public class WebDocument {
 
+    public static final String COLLECTION = "web_documents";
+
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 1024)
+    @Indexed(unique = true)
     private String url;
 
-    @Column(nullable = false, length = 255)
+    @Indexed
     private String subdomain;
 
-    @Column(length = 512)
     private String title;
 
-    @Column(length = 1024)
     private String description;
 
-    @Column(columnDefinition = "TEXT")
     private String cleanContent;
 
-    @Column(length = 64)
+    @Indexed
     private String contentHash;
 
     @Builder.Default
-    @Column(nullable = false)
+    @JsonIgnore
+    @ToString.Exclude
+    private Set<String> outgoingLinks = Set.of();
+
+    @Builder.Default
     private boolean indexed = false;
 
-    @Column(nullable = false)
-    @Convert(converter = InstantTextConverter.class)
     private Instant crawledAt;
 
-    @Column(nullable = false)
-    @Convert(converter = InstantTextConverter.class)
     private Instant updatedAt;
-
-    @PrePersist
-    void onCreate() {
-        Instant now = Instant.now();
-        if (crawledAt == null) {
-            crawledAt = now;
-        }
-        updatedAt = now;
-    }
-
-    @PreUpdate
-    void onUpdate() {
-        updatedAt = Instant.now();
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public String getUrl() {
-        return url;
-    }
-
-    public void setUrl(String url) {
-        this.url = url;
-    }
-
-    public String getSubdomain() {
-        return subdomain;
-    }
-
-    public void setSubdomain(String subdomain) {
-        this.subdomain = subdomain;
-    }
-
-    public String getTitle() {
-        return title;
-    }
-
-    public void setTitle(String title) {
-        this.title = title;
-    }
-
-    public String getDescription() {
-        return description;
-    }
-
-    public void setDescription(String description) {
-        this.description = description;
-    }
-
-    public String getCleanContent() {
-        return cleanContent;
-    }
-
-    public void setCleanContent(String cleanContent) {
-        this.cleanContent = cleanContent;
-    }
-
-    public String getContentHash() {
-        return contentHash;
-    }
-
-    public void setContentHash(String contentHash) {
-        this.contentHash = contentHash;
-    }
-
-    public boolean isIndexed() {
-        return indexed;
-    }
-
-    public void setIndexed(boolean indexed) {
-        this.indexed = indexed;
-    }
-
-    public Instant getCrawledAt() {
-        return crawledAt;
-    }
-
-    public void setCrawledAt(Instant crawledAt) {
-        this.crawledAt = crawledAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public void setUpdatedAt(Instant updatedAt) {
-        this.updatedAt = updatedAt;
-    }
 }

@@ -6,6 +6,7 @@ import com.matrix.search.ranking.SearchRanking;
 import com.matrix.search.search.dto.SearchHitDto;
 import com.matrix.search.search.dto.SearchRequest;
 import com.matrix.search.search.dto.SearchResponse;
+import com.matrix.search.spellcheck.BackgroundSpellChecker;
 import com.matrix.search.spellcheck.QuerySpellChecker;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
@@ -55,7 +56,8 @@ public class SearchServiceImpl implements SearchService {
 
     private final Directory directory;
     private final Analyzer vietnameseAnalyzer;
-    private final QuerySpellChecker spellChecker = new QuerySpellChecker();
+    private final QuerySpellChecker standaloneSpellChecker;
+    private final BackgroundSpellChecker spellChecker;
 
     private final SearchRanking ranking;
     private final PageRankService pageRank;
@@ -64,13 +66,20 @@ public class SearchServiceImpl implements SearchService {
         this(directory, vietnameseAnalyzer, null, true);
     }
 
+    public SearchServiceImpl(Directory directory, Analyzer vietnameseAnalyzer, PageRankService pageRank,
+                             boolean enhanced) {
+        this(directory, vietnameseAnalyzer, pageRank, enhanced, null);
+    }
+
     @Autowired
     public SearchServiceImpl(Directory directory, Analyzer vietnameseAnalyzer, PageRankService pageRank,
-                             @Value("${app.search.enhanced:true}") boolean enhanced) {
+                             @Value("${app.search.enhanced:true}") boolean enhanced, BackgroundSpellChecker spellChecker) {
         this.ranking = new SearchRanking(vietnameseAnalyzer, enhanced);
         this.pageRank = pageRank;
         this.directory = directory;
         this.vietnameseAnalyzer = vietnameseAnalyzer;
+        this.spellChecker = spellChecker;
+        this.standaloneSpellChecker = spellChecker == null ? new QuerySpellChecker() : null;
     }
 
     @Override
@@ -126,7 +135,8 @@ public class SearchServiceImpl implements SearchService {
                 SearchResponse response = new SearchResponse();
                 response.setQuery(rawQuery);
                 try {
-                    response.setSuggestedQuery(spellChecker.suggest(rawQuery, reader));
+                    response.setSuggestedQuery(spellChecker == null ? standaloneSpellChecker.suggest(rawQuery, reader)
+                            : spellChecker.suggest(rawQuery));
                 } catch (IOException | RuntimeException ex) {
                     log.warn("Spelling suggestions unavailable for index version {}", reader.getVersion(), ex);
                 }

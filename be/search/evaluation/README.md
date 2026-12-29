@@ -1,6 +1,6 @@
 # Đánh giá xếp hạng Matrix Search
 
-## Kết quả trên 14.414 tài liệu
+## Kết quả lần đo ban đầu trên 14.414 tài liệu
 
 | Tập | Phiên bản | NDCG@10 | MRR | Precision@10 |
 |---|---|---:|---:|---:|
@@ -17,14 +17,14 @@ Với `hoc phi`, kết quả liên quan đầu tiên theo nhãn tăng từ hạn
 
 Từ `be/search`, dùng Java 25 và một chỉ mục đã được tạo. Mỗi lệnh ghi đè `target/evaluation.tsv`. Các tệp kết quả ở thư mục này là bản ghi của lần đo ban đầu.
 
-```bash
-mvn -Dtest=SearchEvaluation test
-cp target/evaluation.tsv target/development.tsv
-mvn -Dtest=SearchEvaluation -Dqrels=evaluation/holdout.tsv test
-cp target/evaluation.tsv target/holdout.tsv
+```powershell
+.\mvnw.cmd '-Dtest=SearchEvaluation' test
+Copy-Item .\target\evaluation.tsv .\target\development.tsv
+.\mvnw.cmd '-Dtest=SearchEvaluation' '-Dqrels=evaluation/holdout.tsv' test
+Copy-Item .\target\evaluation.tsv .\target\holdout.tsv
 ```
 
-Có thể chọn `-DindexDir=../data/lucene-index` và `-Ddatabase=../data/db/hust_search.sqlite`. Cần dùng SQLite tương ứng với chỉ mục. Chương trình mở dữ liệu để đọc, không khởi chạy crawler. Dòng `PageRank URLs` cho biết số nút của đồ thị dùng để tính điểm, bao gồm trang không có liên kết đi ra. Khi có cạnh hợp lệ, báo cáo có thêm phiên bản `enhanced+pagerank` để so sánh riêng tác động của PageRank.
+Mặc định công cụ đọc `../data/lucene-index-mongo`. Dùng `-DindexDir` để chọn thư mục Lucene khác. Để đánh giá thêm PageRank, đặt `EVALUATION_MONGODB_URI` hoặc truyền `-DmongoUri` với tên cơ sở dữ liệu tương ứng với chỉ mục. Có thể dùng tài khoản MongoDB có quyền đọc. Khi có cạnh hợp lệ, báo cáo có thêm phiên bản `enhanced+pagerank`. Dòng `PageRank URLs` cho biết số nút dùng để tính điểm, gồm cả những trang không có liên kết đi ra. Khi để trống URI, công cụ chỉ đo xếp hạng văn bản trên chỉ mục.
 
 ## Nhãn và chỉ số
 
@@ -41,6 +41,6 @@ Có thể chọn `-DindexDir=../data/lucene-index` và `-Ddatabase=../data/db/hu
 2. Với văn bản đơn giản đến 32 tiếng sau phân tích, mỗi tiếng bỏ dấu phân biệt được tính một lần khi xét ngưỡng. Truy vấn 1–2 tiếng yêu cầu khớp đủ, 3 tiếng yêu cầu 2, từ 4 tiếng yêu cầu 75% làm tròn lên. Truy vấn có cú pháp Lucene hoặc nằm ngoài mẫu này dùng bộ phân tích cũ.
 3. DisjunctionMax lấy điểm trường tốt nhất và 10% điểm các trường còn lại. Trọng số tiêu đề, mô tả, nội dung là 3, 1,5 và 1. Cụm đúng thứ tự được cộng điểm với hệ số 1,4. Các từ khớp dấu trong trường gốc được cộng điểm. Năm 19xx hoặc 20xx ở cuối truy vấn từ 3 tiếng trở lên là điều kiện bắt buộc và được tăng điểm, đồng thời xét thêm cụm đứng trước năm.
 4. Từ điển trong [AdaptiveQuery.java](../src/main/java/com/matrix/search/ranking/AdaptiveQuery.java) mở rộng KTX, CNTT, ĐHBK, HUST, IT1, IT2, AI và scholarship. Chỉ mở rộng AI khi viết hoa. Mỗi cụm thay thế nhận hệ số 0,65 chia cho số tiếng và dùng chung một điều kiện với từ gốc. Dùng ngoặc kép khi muốn tìm nguyên cụm.
-5. Crawler lưu liên kết vào `document_links` trong giao dịch lưu trang. Mỗi lần thu thập thành công một tài liệu, danh sách cạnh đi ra được thay thế. Bỏ qua liên kết tự trỏ, nofollow và một số vùng điều hướng. Chỉ cạnh giữa hai URL có trong kho được dùng khi tính điểm.
-6. [PageRankService](../src/main/java/com/matrix/search/ranking/PageRankService.java) tính lại khi ứng dụng sẵn sàng và khi các luồng crawl kết thúc. Hệ số damping bằng 0,85. Trọng số từ các trang không có liên kết đi ra được chia đều. Dừng khi tổng thay đổi tuyệt đối dưới 1e-9 hoặc sau 100 vòng.
-7. [SearchRanking](../src/main/java/com/matrix/search/ranking/SearchRanking.java) áp dụng bộ lọc tên miền trước khi xếp lại 100 kết quả đầu, rồi mới phân trang. Với r bằng PageRank nhân tổng số trang, điểm văn bản được nhân với `1 + 0.15 × r / (1 + r)`. Mức tăng tối đa dưới 15%. Khi chưa có đồ thị, giữ nguyên điểm văn bản. Việc tạo lại chỉ mục từ SQLite cũ không thể khôi phục liên kết đã mất.
+5. Crawler lưu liên kết vào trường `outgoingLinks` của `web_documents` trong giao dịch lưu trang. Mỗi lần thu thập thành công một tài liệu, danh sách cạnh đi ra được thay thế. Bỏ qua liên kết tự trỏ, nofollow và một số vùng điều hướng. Mỗi trang lưu tối đa 4 MiB dữ liệu BSON cho mảng liên kết xếp hạng. Giới hạn này chỉ áp dụng cho PageRank. Chỉ cạnh giữa hai URL có trong kho được dùng khi tính điểm.
+6. [PageRankService](../src/main/java/com/matrix/search/ranking/PageRankService.java) cập nhật nền khi ứng dụng sẵn sàng và sau khi ghi trạng thái cuối của lượt thu thập. Hệ số damping bằng 0,85. Trọng số từ các trang không có liên kết đi ra được chia đều. Dừng khi tổng thay đổi tuyệt đối dưới 1e-9 hoặc sau 100 vòng.
+7. [SearchRanking](../src/main/java/com/matrix/search/ranking/SearchRanking.java) áp dụng bộ lọc tên miền trước khi xếp lại 100 kết quả đầu, rồi mới phân trang. Với r bằng PageRank nhân tổng số trang, điểm văn bản được nhân với `1 + 0.15 × r / (1 + r)`. Mức tăng tối đa dưới 15%. Khi chưa có đồ thị, giữ nguyên điểm văn bản. Các tài liệu cũ cần được thu thập lại để có dữ liệu liên kết.

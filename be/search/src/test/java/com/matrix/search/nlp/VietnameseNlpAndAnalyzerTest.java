@@ -1,8 +1,10 @@
 package com.matrix.search.nlp;
 
 import com.matrix.search.common.LuceneFields;
+import com.matrix.search.config.VnNlpConfig;
 import com.matrix.search.nlp.analyzer.VietnameseAnalyzer;
 import com.matrix.search.nlp.service.VietnameseNlpService;
+import com.matrix.search.nlp.service.VietnameseNlpServiceImpl;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.analysis.tokenattributes.OffsetAttribute;
@@ -25,7 +27,7 @@ import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -37,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
+@SpringJUnitConfig({VnNlpConfig.class, VietnameseNlpServiceImpl.class, VietnameseAnalyzer.class})
 class VietnameseNlpAndAnalyzerTest {
 
     @Autowired

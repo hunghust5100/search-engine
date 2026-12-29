@@ -4,12 +4,13 @@ import com.matrix.search.common.LuceneFields;
 import com.matrix.search.config.VnNlpConfig;
 import com.matrix.search.nlp.analyzer.VietnameseAnalyzer;
 import com.matrix.search.nlp.service.VietnameseNlpServiceImpl;
+import com.mongodb.ConnectionString;
+import com.mongodb.client.MongoClients;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.store.FSDirectory;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,12 +22,12 @@ class SearchEvaluation {
     @Test
     void compare() throws IOException {
         var judgments = load(Path.of(System.getProperty("qrels", "evaluation/qrels.tsv")));
-        Path index = Path.of(System.getProperty("indexDir", "../data/lucene-index"));
+        Path index = Path.of(System.getProperty("indexDir", "../data/lucene-index-mongo"));
         if (!Files.isDirectory(index)) throw new IllegalStateException("Missing Lucene index " + index);
         try (var dir = FSDirectory.open(index);
              var reader = DirectoryReader.open(dir);
              var analyzer = new VietnameseAnalyzer(new VietnameseNlpServiceImpl(new VnNlpConfig().vnCoreNLP()))) {
-            var ranks = readRanks(Path.of(System.getProperty("database", "../data/db/hust_search.sqlite")));
+            var ranks = readRanks();
             System.out.printf("Documents=%d PageRank URLs=%d Queries=%d%n", reader.numDocs(), ranks.size(), judgments.size());
             var report = new ArrayList<String>();
             report.add("model\tquery\tNDCG@10\tRR\tPrecision@10\tunjudged@10");
@@ -38,14 +39,19 @@ class SearchEvaluation {
         }
     }
 
-    private static Map<String, Double> readRanks(Path database) {
-        if (!Files.isRegularFile(database)) return Map.of();
-        var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:sqlite:" + database.toUri() + "?mode=ro"));
-        if (jdbc.queryForObject("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='document_links'",
-                Integer.class) == 0) return Map.of();
-        var service = new PageRankService(jdbc);
-        service.refresh();
-        return service.snapshot();
+    private static Map<String, Double> readRanks() {
+        String uri = System.getProperty("mongoUri", System.getenv("EVALUATION_MONGODB_URI"));
+        if (uri == null || uri.isBlank()) {
+            return Map.of();
+        }
+        ConnectionString connection = new ConnectionString(uri);
+        String database = connection.getDatabase();
+        if (database == null || database.isBlank()) {
+            throw new IllegalArgumentException("The evaluation MongoDB URI must include a database name");
+        }
+        try (var client = MongoClients.create(connection)) {
+            return PageRankService.readRanks(new MongoTemplate(client, database));
+        }
     }
 
     private static Map<String, Map<String, Integer>> load(Path path) throws IOException {

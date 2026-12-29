@@ -8,6 +8,7 @@ import com.matrix.search.indexer.service.IndexingCoordinator.State;
 import com.matrix.search.indexer.web.IndexController;
 import com.matrix.search.search.dto.SearchRequest;
 import com.matrix.search.search.service.SearchService;
+import com.matrix.search.support.MongoIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationRunner;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.annotation.DirtiesContext;
 
 import java.time.Duration;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -26,7 +28,7 @@ import static org.awaitility.Awaitility.await;
 @SpringBootTest(properties = {"app.search.indexer.interval-ms=250", "app.search.indexer.batch-size=1"})
 @Import(IndexingIntegrationTest.Seed.class)
 @DirtiesContext
-class IndexingIntegrationTest {
+class IndexingIntegrationTest extends MongoIntegrationTest {
     @TestConfiguration
     static class Seed {
         @Bean
@@ -34,8 +36,9 @@ class IndexingIntegrationTest {
             return args -> {
                 // Simulate restoring a database without its Lucene directory.
                 for (int i = 0; i < 2; i++) {
-                    repository.save(WebDocument.builder()
+                    repository.insert(WebDocument.builder().id((long) i + 1)
                             .url("https://hust.edu.vn/page" + i).subdomain("hust.edu.vn")
+                            .crawledAt(Instant.now()).updatedAt(Instant.now())
                             .indexed(i == 0).cleanContent("Học bổng sinh viên").build());
                 }
             };

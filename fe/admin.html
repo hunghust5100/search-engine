@@ -110,10 +110,11 @@
         <form id="crawlForm">
             <label>URL bắt đầu<textarea name="seedUrls" rows="2" placeholder="https://hust.edu.vn"></textarea></label>
             <div class="row">
-                <label>Số lượt tải tối đa<input type="number" name="maxPages" min="1"></label>
+                <label>Số lần thử tải tối đa<input type="number" name="maxPages" min="1" aria-describedby="fetchBudgetHelp"></label>
                 <label>Độ sâu tối đa<input type="number" name="maxDepth" min="0"></label>
                 <label>Số luồng<input type="number" name="threads" min="1" max="64"></label>
             </div>
+            <p id="fetchBudgetHelp">Mặc định 30.000 lần thử, tính cả chuyển hướng và thử lại.</p>
             <div class="row">
                 <label>Tên miền cho phép<textarea name="allowedHosts" rows="2"></textarea></label>
                 <label>Tên miền bị chặn<textarea name="blockedHosts" rows="2"></textarea></label>

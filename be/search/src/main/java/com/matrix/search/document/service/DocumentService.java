@@ -5,6 +5,8 @@ import com.matrix.search.document.entity.WebDocument;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Contract for normalizing, persisting, and querying crawled web documents.
@@ -19,14 +21,19 @@ public interface DocumentService {
     @Nullable WebDocument saveOrUpdateFromCrawl(RawCrawledPage rawPage);
 
     /**
+     * Prepare a page for persistence. Invoke the returned operation inside the crawler checkpoint.
+     */
+    default Supplier<@Nullable WebDocument> prepareFromCrawl(RawCrawledPage rawPage) {
+        return () -> saveOrUpdateFromCrawl(rawPage);
+    }
+
+    /**
      * Fetch documents that have not yet been indexed into Lucene.
      */
     List<WebDocument> findUnindexedDocuments(int limit);
 
-    /**
-     * Fetch all stored documents (used for full re-indexing).
-     */
-    List<WebDocument> findAllDocuments();
+    /** Stream the search fields in ID order. The consumer closes the cursor. */
+    Stream<WebDocument> streamDocumentsForRebuild();
 
     /**
      * Mark documents as indexed after Lucene commit succeeds.

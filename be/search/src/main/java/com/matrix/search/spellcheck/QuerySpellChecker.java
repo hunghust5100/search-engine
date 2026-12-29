@@ -42,12 +42,26 @@ public final class QuerySpellChecker {
 
     public String suggest(String query, DirectoryReader source) throws IOException {
         if (query.length() > 256 || SYNTAX.matcher(query).find() || source.numDocs() == 0) return null;
+        return suggest(query, () -> dictionary(source));
+    }
+
+    String suggest(String query, SpellingDictionary dictionary) throws IOException {
+        if (dictionary == null || query.length() > 256 || SYNTAX.matcher(query).find()) return null;
+        return suggest(query, () -> dictionary);
+    }
+
+    @FunctionalInterface
+    private interface DictionarySource {
+        SpellingDictionary get() throws IOException;
+    }
+
+    private String suggest(String query, DictionarySource source) throws IOException {
         List<MatchResult> tokens = TOKEN.matcher(query).results().toList();
         List<String> words = tokens.stream()
                 .map(t -> VietnameseTextNormalizer.normalizeForSegmentation(t.group())).toList();
         if (words.stream().noneMatch(word -> LOWERCASE.matcher(word).matches())) return null;
         boolean folded = VietnameseTextNormalizer.removeAccents(query).equals(query);
-        SpellingDictionary dictionary = dictionary(source);
+        SpellingDictionary dictionary = source.get();
         Map<String, Long> counts = folded ? dictionary.folded() : dictionary.accented();
         String field = folded ? SpellingDictionary.FOLDED : SpellingDictionary.ACCENTED;
         List<String> context = words.stream().map(w -> w.toLowerCase(Locale.ROOT)).toList();

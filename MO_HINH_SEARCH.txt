@@ -24,8 +24,8 @@ ngoài từ điển vẫn phụ thuộc vào từ khóa. Xem be/search/evaluatio
 
 2. TỪ LÚC GÕ ĐẾN LÚC THẤY KẾT QUẢ — THEO DÕI MỘT YÊU CẦU
 
-Giả sử bạn nhập tri tue nhan tao, chọn tên miền soict.hust.edu.vn,
-giữ mặc định 10 kết quả mỗi trang rồi nhấn Enter.
+Trên trang /admin, giả sử bạn nhập tri tue nhan tao, chọn tên miền
+soict.hust.edu.vn, giữ mặc định 10 kết quả mỗi trang rồi nhấn Enter.
 
 Trước khi bạn gõ, hệ thống đã làm gì?
 -------------------------------------
@@ -35,7 +35,7 @@ hàm indexSampleDocuments() của SearchServiceAndControllerTest.
   A  ts.hust.edu.vn       Thông tin tuyển sinh Đại học Bách khoa Hà Nội
   B  soict.hust.edu.vn    Nghiên cứu Trí tuệ nhân tạo tại Trường CNTT&TT
 
-  Website → Crawler → Làm sạch HTML → SQLite → Indexer → Chỉ mục Lucene
+  Website → Crawler → Làm sạch HTML → MongoDB → Indexer → Chỉ mục Lucene
 
 Indexer đã dùng bộ phân tích tiếng Việt để tạo các mục tra cứu. Ví dụ
 ở trường tiêu đề bỏ dấu, Lucene đã biết “tri” xuất hiện trong B. Nó
@@ -51,7 +51,7 @@ Sơ đồ một lượt tìm
   Gõ chữ → gợi ý tại chỗ
   Nhấn Enter → URL của trang
                → fe/app.js
-                  ├─ GET /api/index/status → Đọc trạng thái từ SQLite
+                  ├─ GET /api/index/status → Đọc trạng thái và đếm tài liệu trong MongoDB
                   │  ← Hiện thông báo nếu có tài liệu chờ
                   │
                   └─ GET /api/search → SearchController
@@ -70,9 +70,9 @@ Sơ đồ một lượt tìm
                                            ↓ SearchResponse
   Hiển thị từng kết quả ← JSON ←────── SearchController
 
-Hai yêu cầu HTTP trên chạy độc lập. Nếu kiểm tra trạng thái thất bại,
-giao diện vẫn có thể hiển thị kết quả. Chỉ nhánh /api/search trả về
-danh sách trang web được xếp hạng.
+Trang /admin kiểm tra trạng thái chỉ mục độc lập với yêu cầu tìm kiếm.
+Nếu kiểm tra trạng thái thất bại, giao diện vẫn có thể hiển thị kết quả.
+Trang tìm kiếm công khai dùng /api/search để lấy danh sách xếp hạng.
 
 Bước 1. Đang gõ chữ — fe/autocomplete.js
 -----------------------------------------
@@ -171,13 +171,13 @@ vì sai tên miền và A vẫn không khớp văn bản. Kết quả lúc đó 
 Đầu ra có tên TopDocs. Nó cho biết tổng số khớp được báo và danh sách
 ScoreDoc. Mỗi ScoreDoc cho biết mã nội bộ Lucene và điểm của một kết
 quả. Mã này dùng để đọc tài liệu từ cùng reader, có thể khác id trong
-SQLite. Tại đây giao diện vẫn chưa có tiêu đề hay đoạn trích để hiện.
+MongoDB. Tại đây giao diện vẫn chưa có tiêu đề hay đoạn trích để hiện.
 
 Bước 8. Biến mã và điểm thành kết quả đọc được — toSearchHitDto()
 ------------------------------------------------------------------
 Backend chọn các ScoreDoc thuộc trang yêu cầu. Với mỗi mã, nó gọi
 storedFields.document(scoreDoc.doc) để đọc URL, tiêu đề, mô tả, nội dung
-và thời điểm thu thập từ Lucene. Không cần truy vấn SQLite cho từng trang.
+và thời điểm thu thập từ Lucene.
 
 buildSnippet() dùng Highlighter tìm đoạn có từ khớp, ưu tiên thân bài.
 Nó đánh dấu phần khớp bằng thẻ <mark> trên văn bản gốc có dấu. Backend
@@ -241,9 +241,12 @@ nếu muốn biết trang nào được chọn và vì sao trang đó đứng tr
 3. DỮ LIỆU ĐƯỢC CHUẨN BỊ NHƯ THẾ NÀO?
 
 Crawler mặc định bắt đầu từ https://hust.edu.vn, giới hạn theo miền
-hust.edu.vn và các quy tắc thu thập. HtmlCleaner dùng Jsoup để trích
-tiêu đề, mô tả, nội dung chính và loại phần nhiễu. DocumentServiceImpl
-lưu WebDocument vào bảng web_documents trong SQLite.
+hust.edu.vn và các quy tắc thu thập. Mỗi phiên có mặc định 30.000 lần
+thử tải, tính cả chuyển hướng và thử lại. HtmlCleaner dùng Jsoup để
+trích tiêu đề, mô tả, nội dung chính và loại phần nhiễu.
+DocumentServiceImpl lưu WebDocument vào collection web_documents
+trong MongoDB. MongoDB lưu cả tiến trình, hàng đợi URL, kết quả thu
+thập theo tên miền và liên kết đi ra dùng để tính PageRank.
 
 Khi gặp lại cùng URL, hệ thống so sánh SHA-256 của nội dung đã làm sạch.
 Trang mới hoặc nội dung thay đổi được đánh dấu indexed=false để chờ xử lý.
@@ -254,13 +257,13 @@ IndexingCoordinator kiểm tra khi ứng dụng sẵn sàng, sau đó mặc đ�
 10 giây giữa các lần kiểm tra. Mỗi lô có tối đa 100 tài liệu. Một lần
 xử lý có thể chạy nhiều lô. IndexerServiceImpl cập nhật theo id, commit
 lô vào Lucene rồi mới đánh dấu đã lập chỉ mục nếu phiên bản vẫn còn
-hiện hành. Vì vậy, trang vừa có trong SQLite có thể chưa tìm thấy ngay.
+hiện hành. Vì vậy, trang vừa có trong MongoDB có thể chưa tìm thấy ngay.
 
-Các đường dẫn mặc định khi chạy backend từ be/search
+Vị trí dữ liệu mặc định khi chạy backend từ be/search
 
-  be/data/db/hust_search.sqlite    Kho tài liệu đang dùng
-  be/data/lucene-index/            Chỉ mục mà API tìm kiếm đọc
-  be/data/snapshots/               Bản sao dữ liệu phục vụ khôi phục
+  MongoDB, CSDL hust_search        Kho tài liệu và tiến trình thu thập
+  be/data/lucene-index-mongo/      Chỉ mục mà API tìm kiếm đọc
+  be/data/mongo-snapshots/         Bản sao dữ liệu phục vụ khôi phục
 
 Chỉ mục đảo (inverted index) giống phần tra cứu cuối sách. Thay vì
 đọc từng trang để dò từ, hệ thống lưu danh sách tài liệu theo từng
@@ -511,11 +514,11 @@ Nếu kết quả trống hoặc thiếu trang vừa thu thập, kiểm tra theo
   1) Quay về page=0, bỏ subdomain, thử một từ đặc trưng có dấu.
   2) Xem http://localhost:8080/api/index/status và đối chiếu
      totalDocuments, indexedDocuments, unindexedDocuments, state.
-  3) Nếu totalDocuments bằng 0, kiểm tra SQLite đang dùng và dữ liệu
+  3) Nếu totalDocuments bằng 0, kiểm tra CSDL MongoDB đang dùng và dữ liệu
      đã thu thập hoặc khôi phục. Nếu còn tài liệu chờ, đợi lô tiếp theo
      hoặc yêu cầu POST /api/index/pending rồi tìm lại.
-  4) Nếu đã thay SQLite nhưng giữ chỉ mục cũ, POST /api/index/rebuild
-     tạo lại toàn bộ chỉ mục từ SQLite hiện tại. Chỉ dùng khi cần tạo
+  4) Nếu đã thay CSDL MongoDB nhưng giữ chỉ mục cũ, POST /api/index/rebuild
+     tạo lại toàn bộ chỉ mục từ CSDL hiện tại. Chỉ dùng khi cần tạo
      lại. Hai lệnh POST trả 202 khi nhận việc, 409 nếu đang bận.
      Nếu thiếu hẳn chỉ mục, bộ điều phối tự đưa tài liệu về hàng chờ.
 

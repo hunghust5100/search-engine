@@ -23,6 +23,7 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class UrlFilter {
+    public static final int MAX_URL_LENGTH = 4096;
 
     /** File extensions that are never useful for full-text indexing. */
     private static final Set<String> BLOCKED_EXTENSIONS = Set.of(
@@ -61,6 +62,9 @@ public class UrlFilter {
         }
         try {
             String trimmed = rawUrl.trim();
+            if (trimmed.length() > MAX_URL_LENGTH) {
+                return Optional.empty();
+            }
             URI resolved = URI.create(trimmed);
             if (baseUrl != null && !baseUrl.isBlank()) {
                 URI base = URI.create(baseUrl.trim());
@@ -136,7 +140,8 @@ public class UrlFilter {
         if (query != null) {
             canonical = canonical + "?" + query;
         }
-        return Optional.of(URI.create(canonical).toASCIIString());
+        String ascii = URI.create(canonical).toASCIIString();
+        return ascii.length() <= MAX_URL_LENGTH ? Optional.of(ascii) : Optional.empty();
     }
 
     private boolean hasBlockedExtension(String path) {

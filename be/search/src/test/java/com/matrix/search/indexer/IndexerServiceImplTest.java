@@ -22,7 +22,10 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,6 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.anyList;
 
 class IndexerServiceImplTest {
 
@@ -124,7 +128,7 @@ class IndexerServiceImplTest {
         WebDocument current = page(2, "Mới");
         current.setIndexed(true);
         List<WebDocument> snapshots = List.of(current, page(3, "Tuyển sinh"));
-        when(documentService.findAllDocuments()).thenReturn(snapshots);
+        when(documentService.streamDocumentsForRebuild()).thenAnswer(call -> snapshots.stream());
 
         assertEquals(2, indexer.reindexAll());
 
@@ -134,13 +138,13 @@ class IndexerServiceImplTest {
             assertEquals(0, searcher.count(term(LuceneFields.ID, "1")));
             assertEquals("Mới", findOne(searcher, LuceneFields.ID, "2").get(LuceneFields.CONTENT));
         }
-        verify(documentService).markIndexed(snapshots);
+        verify(documentService).markIndexed(List.of(WebDocument.builder().id(3L).build()));
     }
 
     @Test
     void clearsTheIndexWhenDatabaseIsEmpty() throws IOException {
         indexer.indexDocument(page(1, "Cũ"));
-        when(documentService.findAllDocuments()).thenReturn(List.of());
+        when(documentService.streamDocumentsForRebuild()).thenAnswer(call -> Stream.empty());
 
         assertEquals(0, indexer.reindexAll());
 
@@ -157,9 +161,9 @@ class IndexerServiceImplTest {
 
         assertThrows(IllegalArgumentException.class, () -> indexer.indexBatch(invalidBatch));
         verifyNoInteractions(documentService);
-        when(documentService.findAllDocuments()).thenReturn(invalidBatch);
+        when(documentService.streamDocumentsForRebuild()).thenAnswer(call -> invalidBatch.stream());
         assertThrows(IllegalArgumentException.class, indexer::reindexAll);
-        verify(documentService).findAllDocuments();
+        verify(documentService).streamDocumentsForRebuild();
         verifyNoMoreInteractions(documentService);
 
         try (DirectoryReader reader = DirectoryReader.open(directory)) {
@@ -167,6 +171,35 @@ class IndexerServiceImplTest {
             assertEquals(1, reader.numDocs());
             assertEquals("Cũ", findOne(searcher, LuceneFields.ID, "1").get(LuceneFields.CONTENT));
         }
+    }
+
+    @Test
+    void streamsRebuildAndMarksOnlyBoundedRevisionBatchesAfterCommit() throws IOException {
+        var batchSizes = new ArrayList<Integer>();
+        var revisionIds = new ArrayList<Long>();
+        when(documentService.streamDocumentsForRebuild()).thenAnswer(call -> IntStream.rangeClosed(1, 215)
+                .mapToObj(id -> {
+                    WebDocument document = page(id, "Nội dung " + id);
+                    document.setUpdatedAt(CRAWLED_AT.plusMillis(id));
+                    return document;
+                }));
+        doAnswer(call -> {
+            try (DirectoryReader reader = DirectoryReader.open(directory)) {
+                assertEquals(215, reader.numDocs());
+            }
+            List<WebDocument> revisions = call.getArgument(0);
+            batchSizes.add(revisions.size());
+            for (WebDocument revision : revisions) {
+                assertEquals(CRAWLED_AT.plusMillis(revision.getId()), revision.getUpdatedAt());
+                assertEquals(null, revision.getCleanContent());
+                revisionIds.add(revision.getId());
+            }
+            return null;
+        }).when(documentService).markIndexed(anyList());
+
+        assertEquals(215, indexer.reindexAll());
+        assertEquals(List.of(100, 100, 15), batchSizes);
+        assertEquals(215, revisionIds.stream().distinct().count());
     }
 
     private static WebDocument page(long id, String content) {

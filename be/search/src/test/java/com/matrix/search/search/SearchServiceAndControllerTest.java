@@ -1,10 +1,12 @@
 package com.matrix.search.search;
 
+import com.matrix.search.config.VnNlpConfig;
 import com.matrix.search.document.entity.WebDocument;
 import com.matrix.search.document.service.DocumentService;
 import com.matrix.search.indexer.service.IndexerService;
 import com.matrix.search.indexer.service.IndexerServiceImpl;
 import com.matrix.search.nlp.analyzer.VietnameseAnalyzer;
+import com.matrix.search.nlp.service.VietnameseNlpServiceImpl;
 import com.matrix.search.ranking.PageRankService;
 import com.matrix.search.search.controller.SearchController;
 import com.matrix.search.search.dto.SearchHitDto;
@@ -20,9 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -35,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
+@SpringJUnitConfig({VnNlpConfig.class, VietnameseNlpServiceImpl.class, VietnameseAnalyzer.class})
 class SearchServiceAndControllerTest {
 
     private static final Instant CRAWLED_AT = Instant.parse("2026-11-20T12:00:00Z");

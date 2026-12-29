@@ -272,15 +272,25 @@ async function domains() {
 
 function showCrawl(s) {
     const active = ['RUNNING', 'STOPPING'].includes(s.state);
-    $('start').disabled = active;
+    const indexing = Boolean(s.indexerState) && s.indexerState !== 'IDLE';
+    const unindexed = s.unindexedDocuments > 0;
+    const waitingSnapshot = s.state === 'COMPLETED' && !s.snapshotReady;
+    const finishing = indexing || unindexed || s.exportPending || waitingSnapshot;
+    $('start').disabled = active || finishing;
     $('stop').disabled = s.state !== 'RUNNING';
-    $('resume').disabled = active || !s.resumable;
+    $('resume').disabled = active || s.exportPending || indexing || unindexed || !s.resumable;
+    const pending = [];
+    if (indexing) pending.push(states[s.indexerState] || s.indexerState);
+    if (unindexed) pending.push(count(s.unindexedDocuments) + ' tài liệu chờ lập chỉ mục');
+    if (s.exportPending || waitingSnapshot) pending.push('đang xuất bản dữ liệu');
     $('crawlState').textContent = states[s.state] + '. Đã tải ' + count(s.pagesCrawled)
-        + ' trang, lưu ' + count(s.pagesStored) + ' trang, lỗi tải ' + count(s.pagesFailed) + '.';
+        + ' trang, lưu ' + count(s.pagesStored) + ' trang, lỗi tải ' + count(s.pagesFailed) + '.'
+        + (pending.length ? ' Chờ hoàn tất: ' + pending.join(', ') + '.' : '');
     $('session').replaceChildren(fields({
         'Mã phiên': s.runId, 'Thông báo': s.message, 'Bắt đầu': date(s.startedAt), 'Kết thúc': date(s.finishedAt),
         'URL bắt đầu': s.seedUrls, 'Cho phép': s.allowedHosts, 'Bị chặn': s.blockedHosts,
-        'Lượt tải / giới hạn': s.pageFetchAttempts + ' / ' + s.maxPages, 'Độ sâu': s.maxDepth, 'Số luồng': s.threads,
+        'Lần thử tải / giới hạn': count(s.pageFetchAttempts) + ' / ' + count(s.maxPages), 'Độ sâu': s.maxDepth, 'Số luồng': s.threads,
+        'Lần thử bị gián đoạn': s.interruptedFetchAttempts,
         'Lượt hoãn': s.pageRequestsBackedOff, 'Bỏ qua nội dung': s.pagesSkippedContent,
         'Lỗi lưu': s.pagesFailedPersistence, 'URL phát hiện': s.urlsDiscovered, 'URL đang chờ': s.urlsQueued,
         'Bị robots.txt chặn': s.urlsSkippedRobots, 'URL không phù hợp': s.urlsSkippedUnsuitable
@@ -295,7 +305,8 @@ function showIndex(s) {
     $('indexDetails').replaceChildren(fields({
         'Tổng số tài liệu': count(s.totalDocuments), 'Đã lập chỉ mục': count(s.indexedDocuments),
         'Đang chờ': count(s.unindexedDocuments), 'Hoàn thành gần nhất': date(s.lastCompletedAt),
-        'Chờ xuất dữ liệu': s.exportPending ? 'Có' : 'Không'
+        'Chờ xuất dữ liệu': s.exportPending ? 'Có' : 'Không', 'Phiên chờ xuất': s.exportRunId,
+        'Số liệu được cập nhật lúc': date(s.countsAt)
     }));
 }
 
