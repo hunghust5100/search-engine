@@ -31,7 +31,7 @@ app:
       blocked-hosts: []
       minimum-quality-samples: 5
       minimum-useful-ratio: 0.20
-      max-pages: 30000
+      max-pages: 20000
       max-depth: 20
       max-duration-minutes: 480
       threads: 8
