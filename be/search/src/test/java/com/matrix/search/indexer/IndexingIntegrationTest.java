@@ -48,6 +48,7 @@ class IndexingIntegrationTest extends MongoIntegrationTest {
     @Autowired private IndexController controller;
     @Autowired private SearchService search;
     @Autowired private DocumentService documents;
+    @Autowired private WebDocumentRepository repository;
 
     @Test
     void startupAndPeriodicUpdatesBecomeSearchableWithoutDuplicates() {
@@ -69,6 +70,9 @@ class IndexingIntegrationTest extends MongoIntegrationTest {
             assertThat(status.state()).isEqualTo(State.IDLE);
             assertThat(status.indexedDocuments()).isEqualTo(2);
             assertThat(status.unindexedDocuments()).isZero();
+            // status() caches counts for a few seconds; read Mongo directly so the
+            // wait cannot end on a stale IDLE snapshot from before the last write.
+            assertThat(repository.countByIndexedFalse()).isZero();
         });
     }
 
