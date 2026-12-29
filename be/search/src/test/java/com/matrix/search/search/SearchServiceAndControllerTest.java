@@ -5,6 +5,7 @@ import com.matrix.search.document.service.DocumentService;
 import com.matrix.search.indexer.service.IndexerService;
 import com.matrix.search.indexer.service.IndexerServiceImpl;
 import com.matrix.search.nlp.analyzer.VietnameseAnalyzer;
+import com.matrix.search.ranking.PageRankService;
 import com.matrix.search.search.controller.SearchController;
 import com.matrix.search.search.dto.SearchHitDto;
 import com.matrix.search.search.dto.SearchRequest;
@@ -277,6 +278,47 @@ class SearchServiceAndControllerTest {
         indexerService.indexDocument(createDoc(2L, "https://hust.edu.vn/b", "hust.edu.vn",
                 "matrix", "matrix", "matrix matrix matrix"));
         assertSuggestion("matriz", "matrix");
+    }
+
+    @Test
+    void foldedCoverageAndPhraseBoostRespectExplicitSyntaxAndYear() {
+        indexerService.indexBatch(List.of(
+                rankedDoc(1, "Học ngành vật lý"),
+                rankedDoc(2, "Phí đăng ký học"),
+                rankedDoc(3, "Học phí năm 2026")));
+        var response = searchService.search(new SearchRequest("hoc phi", null, 0, 10));
+        assertEquals(2, response.getTotalHits());
+        assertEquals("Học phí năm 2026", response.getHits().getFirst().getTitle());
+        assertEquals(3, searchService.search(new SearchRequest("hoc OR phi", null, 0, 10)).getTotalHits());
+        assertEquals(0, searchService.search(new SearchRequest("hoc phi 2025", null, 0, 10)).getTotalHits());
+    }
+
+    @Test
+    void expansionCountsAsOneAlternativeAndPreservesQuotedIntent() {
+        indexerService.indexBatch(List.of(rankedDoc(1, "Ký túc xá"), rankedDoc(2, "Trí tuệ nhân tạo")));
+        assertEquals(1, searchService.search(new SearchRequest("KTX", null, 0, 10)).getTotalHits());
+        assertEquals(0, searchService.search(new SearchRequest("\"KTX\"", null, 0, 10)).getTotalHits());
+        assertEquals(1, searchService.search(new SearchRequest("AI", null, 0, 10)).getTotalHits());
+        assertEquals(0, searchService.search(new SearchRequest("ai", null, 0, 10)).getTotalHits());
+    }
+
+    @Test
+    void pageRankBreaksTextTiesBeforePaginationAndCanBeDisabled() {
+        indexerService.indexBatch(List.of(rankedDoc(1, "robotics"), rankedDoc(2, "robotics")));
+        var ranks = org.mockito.Mockito.mock(PageRankService.class);
+        String a = "https://hust.edu.vn/1";
+        String b = "https://hust.edu.vn/2";
+        org.mockito.Mockito.when(ranks.snapshot()).thenReturn(java.util.Map.of(a, 0.1, b, 0.9));
+        var enhanced = new SearchServiceImpl(directory, vietnameseAnalyzer, ranks, true);
+        var baseline = new SearchServiceImpl(directory, vietnameseAnalyzer, ranks, false);
+        var first = new SearchRequest("robotics", null, 0, 1);
+        assertEquals(a, baseline.search(first).getHits().getFirst().getUrl());
+        assertEquals(b, enhanced.search(first).getHits().getFirst().getUrl());
+        assertEquals(a, enhanced.search(new SearchRequest("robotics", null, 1, 1)).getHits().getFirst().getUrl());
+    }
+
+    private WebDocument rankedDoc(long id, String title) {
+        return createDoc(id, "https://hust.edu.vn/" + id, "hust.edu.vn", title, "", "");
     }
 
     private void assertSuggestion(String query, String expected) {

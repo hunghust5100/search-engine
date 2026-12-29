@@ -30,7 +30,8 @@ SearchEngine/
 │           ├── document/       # Làm sạch nội dung & lưu trữ WebDocument
 │           ├── nlp/            # Xử lý tiếng Việt (VnCoreNLP) & VietnameseAnalyzer
 │           ├── indexer/        # Đánh chỉ mục Lucene & reindex
-│           └── search/         # API tìm kiếm, xếp hạng BM25 & highlight snippet
+│           ├── ranking/        # Truy vấn thích ứng, BM25 theo trường và PageRank
+│           └── search/         # API tìm kiếm, phân trang và highlight snippet
 └── fe/                         # Giao diện HTML, CSS và JavaScript
 ```
 
@@ -49,9 +50,15 @@ mvn spring-boot:run
 - **Swagger UI**: `http://localhost:8080/swagger-ui.html`
 - **SQLite** lưu dữ liệu tại `be/data/db/hust_search.sqlite` khi khởi động từ `be/search`.
 
+### Xếp hạng và đánh giá
+
+Mặc định `app.search.enhanced=true` bật BM25 theo trường, truy vấn thích ứng, ưu tiên cụm từ, mở rộng từ viết tắt và PageRank. Chỉ mục Lucene cũ dùng được ngay. Crawler lưu liên kết vào SQLite từ lần thu thập tiếp theo. Khi chưa có đồ thị, hệ thống chỉ dùng điểm văn bản. Đặt `app.search.enhanced=false` rồi khởi động lại để dùng cách xếp hạng cũ.
+
+Từ `be/search`, chạy `mvn -Dtest=SearchEvaluation test` để so sánh NDCG@10, MRR và Precision@10 trên chỉ mục hiện có. Xem [phương pháp, dữ liệu gán nhãn và kết quả từng truy vấn](be/search/evaluation/README.md).
+
 ### Gợi ý chính tả trong Matrix Search
 
-`GET /api/search` và `POST /api/search` trả thêm `suggestedQuery`. Giá trị này là `null` khi không cần sửa hoặc các ứng viên có điểm quá gần nhau. Ví dụ, với dữ liệu tuyển sinh, truy vấn `tuyen sinhh dai hoc` có thể nhận gợi ý `tuyen sinh dai hoc`. Kết quả và điểm BM25 luôn thuộc truy vấn gốc. Nhấn gợi ý để tìm lại từ trang đầu với cùng tên miền và kích thước trang.
+`GET /api/search` và `POST /api/search` trả thêm `suggestedQuery`. Giá trị này là `null` khi không cần sửa hoặc các ứng viên có điểm quá gần nhau. Ví dụ, với dữ liệu tuyển sinh, truy vấn `tuyen sinhh dai hoc` có thể nhận gợi ý `tuyen sinh dai hoc`. Gợi ý chính tả không thay đổi kết quả và điểm xếp hạng của truy vấn gốc. Nhấn gợi ý để tìm lại từ trang đầu với cùng tên miền và kích thước trang.
 
 - V1 tách các từ ghép Lucene theo dấu gạch dưới, đếm số lần xuất hiện trong tiêu đề, mô tả và nội dung của tài liệu còn hiệu lực. V2 gộp tần suất theo dạng bỏ dấu bằng `VietnameseTextNormalizer` khi toàn bộ truy vấn không dấu.
 - Từ điển nằm trong bộ nhớ. Lần tra cứu đầu tiên sau mỗi lần Lucene lưu phiên bản mới sẽ tạo lại từ điển. Không cần thu thập lại dữ liệu.

@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.util.Set;
 
 /**
  * Raw crawled web page output produced by the crawler module and consumed by the document module.
@@ -21,4 +22,6 @@ public class RawCrawledPage {
     private String rawHtml;
     private int httpStatus;
     private Instant crawledAt;
+    @Builder.Default
+    private Set<String> outgoingLinks = Set.of();
 }

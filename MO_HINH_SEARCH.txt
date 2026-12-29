@@ -13,12 +13,13 @@ có thể gõ “tri tue nhan tao” mà vẫn tìm thấy “trí tuệ nhân t
 Nếu chỉ nhớ một điều, hãy phân biệt ba câu hỏi sau.
 
   Trang nào đủ điều kiện?   Các từ, cụm từ, toán tử và bộ lọc quyết định.
-  Trang nào đứng trước?     Điểm BM25 kết hợp trọng số từng trường.
+  Trang nào đứng trước?     BM25 theo trường, cụm từ và PageRank khi có dữ liệu.
   Vì sao thấy đoạn trích?   Highlighter tìm đoạn khớp sau khi đã xếp hạng.
 
-Luồng hiện tại không dùng embedding, tìm kiếm vector, LLM hay PageRank.
-Vì vậy, hai cách diễn đạt cùng nghĩa nhưng không có từ khóa chung có thể
-bỏ lỡ nhau. Ví dụ, gõ “AI” không tự mở rộng thành “trí tuệ nhân tạo”.
+Mặc định app.search.enhanced=true. Hệ thống mở rộng một số từ viết tắt
+theo từ điển, ví dụ “AI” có thể khớp “trí tuệ nhân tạo”. Các diễn đạt
+ngoài từ điển vẫn phụ thuộc vào từ khóa. Xem be/search/evaluation/README.md
+để chạy so sánh với phiên bản BM25 cũ và kiểm tra độ phủ của PageRank.
 
 
 2. TỪ LÚC GÕ ĐẾN LÚC THẤY KẾT QUẢ — THEO DÕI MỘT YÊU CẦU
@@ -125,8 +126,10 @@ Bước 5. Biến chuỗi người dùng gõ thành điều kiện tìm — buil
 Đến đây q vẫn chỉ là chuỗi ký tự. Lucene cần biết tìm ở trường nào,
 so khớp đơn vị nào và ưu tiên trường nào. Hai thành phần phối hợp như sau.
 
-  MultiFieldQueryParser đọc cú pháp như AND, OR, dấu ngoặc kép và tạo
-  điều kiện cho các trường tiêu đề, mô tả, nội dung cùng ba bản bỏ dấu.
+  AdaptiveQuery yêu cầu khớp ít nhất 3 trong 4 tiếng của ví dụ này.
+  Khớp cả cụm đúng thứ tự trong một trường được cộng điểm. Khi có
+  cú pháp Lucene như AND, OR hoặc dấu ngoặc kép, SearchRanking dùng
+  MultiFieldQueryParser để giữ nguyên điều kiện người dùng nhập.
 
   VietnameseAnalyzer phân tích phần văn bản cho từng trường. Nó dùng
   VnCoreNLP để tách từ, chuyển chữ thường và áp dụng quy tắc của trường.
@@ -157,8 +160,8 @@ Bước 7. Thực sự tìm và xếp hạng — IndexSearcher.search()
 
   DirectoryReader.open(directory)   Mở bản chỉ mục đã lưu để đọc.
   new IndexSearcher(reader)         Tạo đối tượng tìm trên bản đó.
-  setSimilarity(...)                Chọn BM25 với k1=1.2 và b=0.75.
-  searcher.search(finalQuery, 10)   Tìm tối đa 10 kết quả tốt nhất.
+  setSimilarity(...)                Chọn BM25 theo trường, xem mục 6.
+  SearchRanking.rank(...)           Xếp hạng rồi chọn trang kết quả.
 
 Lucene tra danh sách tài liệu chứa từng token, áp dụng điều kiện tìm và
 lọc, rồi xếp hạng theo điểm. Trong hai trang mẫu, B khớp cả nội dung lẫn
@@ -209,7 +212,7 @@ Bước 10. Hiện lên màn hình — fe/app.js
 api() đọc JSON. search() dùng totalHits và tookMs cho dòng thống kê,
 gọi result(hit) để tạo từng thẻ và paginate() để tạo nút chuyển trang.
 Tiêu đề trở thành liên kết đến hit.url. Đoạn hit.snippet được tô sáng.
-Bạn có thể mở “Thông tin kết quả” để xem điểm BM25 của trang B.
+Bạn có thể mở “Thông tin kết quả” để xem điểm xếp hạng của trang B.
 
 Bấm trang tiếp theo sẽ gửi yêu cầu tìm mới với page tăng lên. Bấm gợi ý
 sửa chính tả sẽ gửi yêu cầu mới với q đã sửa và page quay về 0.
@@ -224,8 +227,8 @@ Cách quan sát luồng này khi chạy dự án
   4) Nếu dùng debugger Java, đặt điểm dừng tại ba vị trí sau trong
      SearchServiceImpl.java rồi gửi lại truy vấn.
 
-       buildTextQuery(rawQuery)       Xem chuỗi đầu vào và textQuery.
-       searcher.search(...)           Xem finalQuery, topN và TopDocs.
+       ranking.buildTextQuery(...)       Xem chuỗi đầu vào và textQuery.
+       ranking.rank(...)              Xem topN và TopDocs.
        return response                Xem hits trước khi chuyển sang JSON.
 
      Dùng Step Over để chạy xong mỗi lệnh rồi xem giá trị trả về.
@@ -295,6 +298,8 @@ Ví dụ nếu bộ tách từ trả về “trí_tuệ” và “nhân_tạo”
 Cách tách từ thực tế phụ thuộc ngữ cảnh. Tách thành tiếng ở bản bỏ dấu
 giúp giảm ảnh hưởng của việc gõ thiếu dấu làm thay đổi cách tách từ.
 
+Hệ số cho cú pháp Lucene và chế độ BM25 cũ
+
   Trường gốc      Hệ số     Trường bỏ dấu         Hệ số
   -----------------------------------------------------
   title            3.00     title_folded           1.50
@@ -302,8 +307,9 @@ giúp giảm ảnh hưởng của việc gõ thiếu dấu làm thay đổi các
   content          1.00     content_folded         0.50
 
 Ba trường gốc lưu cả văn bản để trả kết quả. Ba trường bỏ dấu chỉ phục vụ
-tra cứu, không lưu thêm bản văn bản để hiển thị. Cả sáu cùng được tìm
-trong truy vấn thông thường. Một trang có thể nhận điểm từ cả hai nhóm.
+tra cứu, không lưu thêm bản văn bản để hiển thị. Với truy vấn thích ứng,
+ba trường bỏ dấu có hệ số 3, 1.5, 1. Khớp từ có dấu trong trường gốc
+được cộng điểm theo cùng bộ hệ số.
 
 id, url và subdomain là StringField để khớp nguyên giá trị, nằm ngoài
 sáu trường mặc định. crawledAt chỉ được lưu để hiển thị. Trang mới hơn
@@ -315,13 +321,12 @@ miền vì thế có thể cho hai tập kết quả khác nhau.
 
 SearchController nhận GET hoặc POST. SearchServiceImpl bỏ khoảng trắng
 ở hai đầu q, kiểm tra phân trang và chuẩn hóa subdomain về chữ thường.
-MultiFieldQueryParser tạo truy vấn Lucene với các trọng số ở mục 4.
+SearchRanking chọn AdaptiveQuery hoặc MultiFieldQueryParser theo mục 4.
 
 Một số cách nhập trực tiếp trong ô tìm kiếm
 
-  học phí                 Tìm tự do. Bộ phân tích có thể ghép nhiều tiếng
-                          thành một từ. Các mệnh đề tùy chọn mặc định
-                          kết hợp theo OR, không bắt buộc khớp mọi tiếng.
+  học phí                 Phải có cả hoc và phi. Khớp cụm và khớp
+                          từ có dấu giúp tăng điểm.
   "học phí"               Tìm theo cụm ở các vị trí token trong cùng trường.
   "học phí" AND "2026"    Cần cả hai điều kiện, có thể ở các trường khác nhau.
   "học phí" OR "học bổng" Chỉ cần khớp ít nhất một trong hai cụm.
@@ -365,11 +370,14 @@ viết gọn để dễ tính tay, bỏ qua làm tròn và mã hóa độ dài
   f     Số lần từ xuất hiện trong trường của tài liệu đang chấm
   L     Độ dài trường tính theo token
   Ltb   Độ dài trung bình của trường trong kho
-  k1    1.2, điều khiển tốc độ bão hòa khi từ lặp lại
-  b     0.75, điều khiển mức hiệu chỉnh theo độ dài
+  k1    Điều khiển tốc độ bão hòa khi từ lặp lại
+  b     Điều khiển mức hiệu chỉnh theo độ dài
   boost Trọng số ở mục 4 đối với truy vấn đa trường thông thường
 
-Ví dụ tính tay với một từ, giả sử IDF = 2 và L = Ltb nên K = 1.2.
+Mặc định (k1, b) của tiêu đề là (0.9, 0.8), mô tả (1.2, 0.5) và nội dung
+(1.5, 0.75). Chế độ cũ dùng (1.2, 0.75) cho cả sáu trường.
+
+Ví dụ tính tay ở chế độ cũ, giả sử IDF = 2 và L = Ltb nên K = 1.2.
 Giữ các thống kê như nhau để chỉ quan sát tác động của f và boost.
 
   Trong content, 1 lần    1 × 2 × 1 / (1 + 1.2) ≈ 0.91
@@ -390,8 +398,11 @@ Gõ đủ dấu thường giúp phân biệt các trang có từ gần giống n
 7. TỪ DANH SÁCH ĐÃ XẾP HẠNG ĐẾN MÀN HÌNH
 
 Mỗi lượt tìm mở DirectoryReader trên bản chỉ mục đã commit và tạo
-IndexSearcher dùng BM25Similarity(1.2, 0.75). Lucene lấy nhóm kết quả
-điểm cao nhất rồi backend cắt phần cần hiển thị.
+IndexSearcher. Khi có đồ thị, backend xếp lại 100 kết quả đầu bằng
+PageRank trước khi phân trang. Hệ số nhân là 1 + 0.15 × r / (1 + r),
+với r bằng xác suất PageRank của trang nhân số trang trong đồ thị.
+Khi đó số kết quả yêu cầu từ Lucene tối thiểu là 100. Nếu chưa có
+liên kết hợp lệ hoặc đang ở chế độ cũ, backend dùng cách tính sau.
 
   offset = page × size
   topN   = offset + size
@@ -490,7 +501,10 @@ Nếu kết quả trống hoặc thiếu trang vừa thu thập, kiểm tra theo
 Bắt đầu với SearchServiceImpl.search() nếu muốn hiểu thuật toán chính.
 Các đường dẫn Java bên dưới tính từ be/search/src/main/java/com/matrix/search/
 
-  search/service/SearchServiceImpl.java       Truy vấn, hệ số, BM25, phân trang
+  search/service/SearchServiceImpl.java       Điều phối, phân trang, đoạn trích
+  ranking/AdaptiveQuery.java                  Điều kiện khớp, cụm từ và mở rộng
+  ranking/SearchRanking.java                  BM25 và xếp hạng lại
+  ranking/PageRankService.java                Đồ thị và tính PageRank
   search/controller/SearchController.java    API GET, POST và lỗi đầu vào
   search/dto/                                Cấu trúc yêu cầu và kết quả
   nlp/analyzer/VietnameseAnalyzer.java        Chuỗi xử lý token

@@ -1,0 +1,27 @@
+model	query	NDCG@10	RR	Precision@10	unjudged@10
+baseline	hoc phi	0.0000	0.0345	0.0000	0
+baseline	học phí	1.0000	1.0000	1.0000	0
+baseline	hoc bong	0.0495	0.1250	0.2000	0
+baseline	học bổng	0.8351	1.0000	1.0000	0
+baseline	tuyen sinh dai hoc 2026	0.6250	0.5000	0.7000	0
+baseline	tuyển sinh đại học 2026	0.9232	1.0000	0.9000	0
+baseline	KTX	0.1276	0.2000	0.2000	0
+baseline	CNTT	0.7017	1.0000	1.0000	0
+baseline	lịch thi học kỳ	0.9379	1.0000	1.0000	0
+baseline	thư viện	0.7580	1.0000	1.0000	0
+baseline	tri tue nhan tao	0.7971	0.5000	0.9000	0
+baseline	đăng ký học phần	0.6535	1.0000	1.0000	0
+baseline	MEAN	0.6174	0.6966	0.7417	0
+enhanced	hoc phi	1.0000	1.0000	1.0000	0
+enhanced	học phí	1.0000	1.0000	1.0000	0
+enhanced	hoc bong	0.9059	1.0000	0.9000	0
+enhanced	học bổng	0.9004	1.0000	0.9000	0
+enhanced	tuyen sinh dai hoc 2026	0.9148	1.0000	1.0000	0
+enhanced	tuyển sinh đại học 2026	0.8403	1.0000	0.9000	0
+enhanced	KTX	0.4527	0.2500	0.4000	0
+enhanced	CNTT	0.7274	1.0000	1.0000	0
+enhanced	lịch thi học kỳ	0.9470	1.0000	1.0000	0
+enhanced	thư viện	0.7281	1.0000	0.9000	0
+enhanced	tri tue nhan tao	0.8982	1.0000	1.0000	0
+enhanced	đăng ký học phần	0.7506	1.0000	1.0000	0
+enhanced	MEAN	0.8388	0.9375	0.9167	0

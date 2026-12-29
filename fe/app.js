@@ -88,7 +88,7 @@ function result(hit) {
     article.append(element('small', hit.url), title, snippet);
     const info = element('details');
     info.append(element('summary', 'Thông tin kết quả'), fields({
-        'Tên miền': hit.subdomain, 'Điểm BM25': hit.score, 'Thu thập lúc': date(hit.crawledAt)
+        'Tên miền': hit.subdomain, 'Điểm xếp hạng': hit.score, 'Thu thập lúc': date(hit.crawledAt)
     }));
     article.append(info);
     return article;

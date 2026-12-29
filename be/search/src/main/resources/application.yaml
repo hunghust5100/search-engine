@@ -25,6 +25,7 @@ server:
 
 app:
   search:
+    enhanced: true
     lucene:
       index-dir: ../data/lucene-index
     indexer:

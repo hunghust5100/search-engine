@@ -1,6 +1,8 @@
 package com.matrix.search.search.service;
 
 import com.matrix.search.common.LuceneFields;
+import com.matrix.search.ranking.PageRankService;
+import com.matrix.search.ranking.SearchRanking;
 import com.matrix.search.search.dto.SearchHitDto;
 import com.matrix.search.search.dto.SearchRequest;
 import com.matrix.search.search.dto.SearchResponse;
@@ -10,26 +12,19 @@ import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.StoredFields;
-import org.apache.lucene.index.Term;
-import org.apache.lucene.queryparser.classic.MultiFieldQueryParser;
-import org.apache.lucene.queryparser.classic.ParseException;
-import org.apache.lucene.queryparser.classic.QueryParserBase;
-import org.apache.lucene.search.BooleanClause;
-import org.apache.lucene.search.BooleanQuery;
-import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreDoc;
-import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.search.highlight.Highlighter;
 import org.apache.lucene.search.highlight.InvalidTokenOffsetsException;
 import org.apache.lucene.search.highlight.QueryScorer;
 import org.apache.lucene.search.highlight.SimpleHTMLFormatter;
 import org.apache.lucene.search.highlight.SimpleSpanFragmenter;
-import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.Directory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -42,34 +37,13 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Apache Lucene {@link SearchService} implementation using {@link BM25Similarity},
+ * Apache Lucene {@link SearchService} implementation using BM25,
  * multi-field query boosting, optional subdomain filtering, and HTML snippet highlighting.
  */
 @Service
 public class SearchServiceImpl implements SearchService {
 
     private static final Logger log = LoggerFactory.getLogger(SearchServiceImpl.class);
-
-    private static final String[] SEARCH_FIELDS = {
-            LuceneFields.TITLE,
-            LuceneFields.DESCRIPTION,
-            LuceneFields.CONTENT,
-            LuceneFields.TITLE_FOLDED,
-            LuceneFields.DESCRIPTION_FOLDED,
-            LuceneFields.CONTENT_FOLDED
-    };
-
-    private static final Map<String, Float> FIELD_BOOSTS = Map.of(
-            LuceneFields.TITLE, 3.0f,
-            LuceneFields.DESCRIPTION, 1.5f,
-            LuceneFields.CONTENT, 1.0f,
-            LuceneFields.TITLE_FOLDED, 1.5f,
-            LuceneFields.DESCRIPTION_FOLDED, 0.75f,
-            LuceneFields.CONTENT_FOLDED, 0.5f
-    );
-
-    private static final float BM25_K1 = 1.2f;
-    private static final float BM25_B = 0.75f;
 
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 100;
@@ -83,7 +57,18 @@ public class SearchServiceImpl implements SearchService {
     private final Analyzer vietnameseAnalyzer;
     private final QuerySpellChecker spellChecker = new QuerySpellChecker();
 
+    private final SearchRanking ranking;
+    private final PageRankService pageRank;
+
     public SearchServiceImpl(Directory directory, Analyzer vietnameseAnalyzer) {
+        this(directory, vietnameseAnalyzer, null, true);
+    }
+
+    @Autowired
+    public SearchServiceImpl(Directory directory, Analyzer vietnameseAnalyzer, PageRankService pageRank,
+                             @Value("${app.search.enhanced:true}") boolean enhanced) {
+        this.ranking = new SearchRanking(vietnameseAnalyzer, enhanced);
+        this.pageRank = pageRank;
         this.directory = directory;
         this.vietnameseAnalyzer = vietnameseAnalyzer;
     }
@@ -110,21 +95,17 @@ public class SearchServiceImpl implements SearchService {
                 return emptyResponse(rawQuery, normalizedSubdomain, page, size, startNanos);
             }
 
-            Query textQuery = buildTextQuery(rawQuery);
+            Query textQuery = ranking.buildTextQuery(rawQuery);
             if (textQuery == null) {
                 return emptyResponse(rawQuery, normalizedSubdomain, page, size, startNanos);
             }
 
-            Query finalQuery = applySubdomainFilter(textQuery, normalizedSubdomain);
-
             try (DirectoryReader reader = DirectoryReader.open(directory)) {
-                IndexSearcher searcher = new IndexSearcher(reader);
-                searcher.setSimilarity(new BM25Similarity(BM25_K1, BM25_B));
-
                 long offsetLong = (long) page * size;
                 int topN = (int) Math.min(offsetLong + size, Integer.MAX_VALUE);
 
-                TopDocs topDocs = searcher.search(finalQuery, Math.max(1, topN));
+                TopDocs topDocs = ranking.rank(reader, textQuery, normalizedSubdomain, topN,
+                        pageRank == null ? Map.of() : pageRank.snapshot());
                 long totalHits = topDocs.totalHits.value();
                 ScoreDoc[] scoreDocs = topDocs.scoreDocs;
 
@@ -132,7 +113,7 @@ public class SearchServiceImpl implements SearchService {
                 if (offsetLong < scoreDocs.length) {
                     int start = (int) offsetLong;
                     int end = Math.min(start + size, scoreDocs.length);
-                    StoredFields storedFields = searcher.storedFields();
+                    StoredFields storedFields = reader.storedFields();
                     Highlighter highlighter = createHighlighter(textQuery);
 
                     for (int i = start; i < end; i++) {
@@ -160,37 +141,6 @@ public class SearchServiceImpl implements SearchService {
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to execute Lucene search query", e);
         }
-    }
-
-    private Query buildTextQuery(String rawQuery) {
-        MultiFieldQueryParser parser = new MultiFieldQueryParser(
-                SEARCH_FIELDS,
-                vietnameseAnalyzer,
-                FIELD_BOOSTS);
-        try {
-            return parser.parse(rawQuery);
-        } catch (ParseException e) {
-            String escaped = QueryParserBase.escape(rawQuery);
-            if (escaped.isBlank()) {
-                return null;
-            }
-            try {
-                return parser.parse(escaped);
-            } catch (ParseException ex) {
-                log.debug("Query could not be parsed even after escaping: '{}'", rawQuery, ex);
-                return null;
-            }
-        }
-    }
-
-    private Query applySubdomainFilter(Query textQuery, String subdomain) {
-        if (subdomain == null) {
-            return textQuery;
-        }
-        return new BooleanQuery.Builder()
-                .add(textQuery, BooleanClause.Occur.MUST)
-                .add(new TermQuery(new Term(LuceneFields.SUBDOMAIN, subdomain)), BooleanClause.Occur.FILTER)
-                .build();
     }
 
     private Highlighter createHighlighter(Query textQuery) {

@@ -17,6 +17,7 @@ import com.matrix.search.crawler.service.CrawlSessionStore.Settings;
 import com.matrix.search.crawler.service.HostFrontier.Task;
 import com.matrix.search.document.service.DocumentService;
 import com.matrix.search.indexer.service.IndexingCoordinator;
+import com.matrix.search.ranking.PageRankService;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +56,12 @@ public class CrawlerServiceImpl implements CrawlerService {
     private static final Set<Integer> REDIRECT_STATUSES = Set.of(301, 302, 303, 307, 308);
     private static final long DEFAULT_BACKOFF_MS = TimeUnit.MINUTES.toMillis(1);
 
+    static boolean countsForRank(Element link, String target, String source) {
+        return !target.equals(source)
+                && link.closest("nav, header, footer, aside, [role=navigation]") == null
+                && !link.is("[rel~=\\b(?i:nofollow)\\b]");
+    }
+
     private final CrawlerConfig config;
     private final UrlFilter urlFilter;
     private final RobotsTxtService robotsTxtService;
@@ -62,6 +69,7 @@ public class CrawlerServiceImpl implements CrawlerService {
     private final CrawlSessionStore sessions;
     private final DomainInventory inventory;
     private final IndexingCoordinator indexing;
+    private final PageRankService pageRank;
 
     private final Object lifecycleLock = new Object();
     private CrawlRun activeRun;
@@ -313,6 +321,7 @@ public class CrawlerServiceImpl implements CrawlerService {
                     workers.shutdownNow();
                 }
             }
+            pageRank.refresh();
             synchronized (lifecycleLock) {
                 CrawlState state = failed.get() ? CrawlState.FAILED
                         : stopRequested.get() ? CrawlState.STOPPED : CrawlState.COMPLETED;
@@ -438,11 +447,13 @@ public class CrawlerServiceImpl implements CrawlerService {
             }
             Document doc = response.parse();
             Set<String> hosts = new LinkedHashSet<>();
-            List<Task> links = collectLinks(doc, task.depth(), hosts);
+            Set<String> outgoing = new LinkedHashSet<>();
+            List<Task> links = collectLinks(doc, task.depth(), hosts, outgoing);
             RawCrawledPage page = RawCrawledPage.builder()
                     .url(task.url())
                     .subdomain(task.host())
                     .rawHtml(rawHtml)
+                    .outgoingLinks(outgoing)
                     .httpStatus(status)
                     .crawledAt(Instant.now())
                     .build();
@@ -454,8 +465,9 @@ public class CrawlerServiceImpl implements CrawlerService {
             if (handler == null) {
                 return DomainOutcome.HTML_UNASSESSED;
             }
-            return handler.saveOrUpdateFromCrawl(page) == null
-                    ? DomainOutcome.LOW_VALUE_HTML : DomainOutcome.USEFUL_HTML;
+            if (handler.saveOrUpdateFromCrawl(page) == null) return DomainOutcome.LOW_VALUE_HTML;
+            pageRank.replaceLinks(page.getUrl(), page.getOutgoingLinks());
+            return DomainOutcome.USEFUL_HTML;
         }
 
         private Result redirect(Task task, int status, String location) {
@@ -470,12 +482,16 @@ public class CrawlerServiceImpl implements CrawlerService {
             return new Result(result, status, allowed, Set.of(next.host()), 0L, null);
         }
 
-        private List<Task> collectLinks(Document doc, int depth, Set<String> hosts) {
+        private List<Task> collectLinks(Document doc, int depth, Set<String> hosts, Set<String> outgoing) {
             Set<Task> links = new LinkedHashSet<>();
             for (Element link : doc.select("a[href]")) {
                 normalize(link.absUrl("href"), null).ifPresent(url -> {
                     Task next = new Task(url, depth + 1, 0);
                     hosts.add(next.host());
+                    // Include links to known pages even at the crawl depth limit.
+                    if (countsForRank(link, url, doc.location())) {
+                        outgoing.add(url);
+                    }
                     if (depth < settings.maxDepth() && settings.policy().allows(next.host())) {
                         links.add(next);
                     }
