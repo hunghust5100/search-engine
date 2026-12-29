@@ -11,12 +11,15 @@ import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Snapshot independent of the search reader, which closes after each search. */
-record SpellingDictionary(long version, MemoryIndex index, Map<String, Long> accented, Map<String, Long> folded) {
+record SpellingDictionary(long version, MemoryIndex index, Map<String, Long> accented, Map<String, Long> folded,
+                          Map<String, List<String>> variants, ContextModel context) {
     static final String ACCENTED = "accented";
     static final String FOLDED = "folded";
     private static final Pattern WORD = Pattern.compile("[\\p{IsLatin}]{1,32}");
@@ -29,15 +32,19 @@ record SpellingDictionary(long version, MemoryIndex index, Map<String, Long> acc
                 collect(leaf.reader(), field, accented);
             }
         }
-        accented.forEach((word, count) ->
-                folded.merge(VietnameseTextNormalizer.removeAccents(word), count, Long::sum));
+        Map<String, List<String>> variants = new HashMap<>();
+        accented.forEach((word, count) -> {
+            String plain = VietnameseTextNormalizer.removeAccents(word);
+            folded.merge(plain, count, Long::sum);
+            variants.computeIfAbsent(plain, ignored -> new ArrayList<>()).add(word);
+        });
 
         // Store each distinct spelling once. Real occurrence counts live in the maps above.
         MemoryIndex index = new MemoryIndex();
         index.addField(ACCENTED, index.keywordTokenStream(accented.keySet()));
         index.addField(FOLDED, index.keywordTokenStream(folded.keySet()));
         index.freeze();
-        return new SpellingDictionary(reader.getVersion(), index, accented, folded);
+        return new SpellingDictionary(reader.getVersion(), index, accented, folded, variants, ContextModel.build(reader));
     }
 
     private static void collect(LeafReader reader, String field, Map<String, Long> counts) throws IOException {

@@ -441,13 +441,37 @@ giữ bộ lọc và kích thước trang.
   1) SpellingDictionary lấy từ và tần suất từ ba trường gốc trong toàn
      chỉ mục, tách từ ghép theo dấu gạch dưới, tạo hai từ điển có dấu
      và bỏ dấu. Từ điển được dùng lại theo phiên bản chỉ mục.
-  2) Bỏ qua truy vấn dài hơn 256 ký tự, có ký hiệu cú pháp được nhận
-     diện hoặc kho rỗng. Chỉ xét tiếng viết thường gồm 3–32 chữ cái
-     Latin chưa có trong từ điển được chọn.
-  3) DirectSpellChecker tìm tối đa 5 ứng viên với tối đa 2 phép sửa.
-     Điểm sửa = 0.8 × độ giống + 0.2 × tần suất đã chuẩn hóa theo log.
-  4) Chỉ gợi ý nếu điểm tốt nhất đạt 0.70 và hơn ứng viên kế ít nhất
-     0.02. Điểm sửa chính tả độc lập với điểm BM25 của trang web.
+  2) ContextModel đếm cụm hai và ba tiếng riêng cho mỗi trường và
+     tài liệu còn hiệu lực. Mỗi lần xuất hiện trong tiêu đề tính 3,
+     trong mô tả hoặc 512 ký tự đầu nội dung tính 1. Dấu câu ngắt cụm.
+     Giới hạn này chỉ áp dụng cho ngữ cảnh. Tần suất từng tiếng vẫn
+     dùng toàn bộ nội dung. Mô hình được tạo lại cùng từ điển.
+  3) Bỏ qua truy vấn dài hơn 256 ký tự, cú pháp Lucene được nhận diện
+     hoặc kho rỗng. Chỉ sửa tiếng gồm 3–32 chữ cái Latin viết thường.
+     Với truy vấn hoàn toàn không dấu, dùng cụm bỏ dấu. Khi truy vấn
+     có dấu nhưng tiếng đang xét thiếu dấu, tra cả các biến thể có dấu.
+  4) Với nhiều tiếng, DirectSpellChecker tìm tối đa 64 ứng viên trước
+     khi xét biến thể, cách tối đa 2 phép sửa. Mỗi ứng viên được thử ở
+     đúng vị trí của tiếng cần sửa, giữ nguyên các tiếng lân cận.
+     Gọi B và T là tổng số lần xuất hiện có trọng số của các cụm hai
+     và ba tiếng chứa vị trí đó. Chẳng hạn với “đại học bách hoa”, khi
+     thử “khoa” ta xét cả “bách khoa” và “học bách khoa”.
+
+       S = 1 - khoảng cách chỉnh sửa / độ dài lớn hơn của hai tiếng
+       F = tần suất của ứng viên
+       Điểm = 1.2 × S + 0.015 × ln(1 + F)
+              + 0.10 × (ln(1 + B) + 2 × ln(1 + T))
+
+     Đây là điểm xếp hạng, không phải xác suất. Cần B dương, điểm
+     tối thiểu 0.95 và chênh lệch ít nhất 0.05 so với ứng viên thứ hai.
+     Nếu tiếng gốc đã có trong từ điển, giữ nguyên khi B gốc từ 3 hoặc
+     T gốc dương. Để thay thế tiếng đã biết cần khoảng cách tối đa 1
+     và B của ứng viên ít nhất bằng 8 × (1 + B gốc).
+  5) Với tiếng lạ đứng riêng hoặc thiếu ứng viên có ngữ cảnh, xét
+     tối đa 5 ứng viên theo khoảng cách và tần suất như phiên bản cũ.
+     Điểm = 0.8 × S + 0.2 × ln(1 + F) / ln(1 + F lớn nhất).
+     Cần điểm tối thiểu 0.70 và chênh lệch ít nhất 0.02. Nếu các
+     ứng viên ngữ cảnh ngang điểm, hệ thống không ép chọn bằng tần suất.
 
 Từ điển dùng toàn kho nên một từ được gợi ý có thể không có kết quả
 trong tên miền đang lọc. Nếu bước gợi ý gặp lỗi, kết quả tìm vẫn được trả.
@@ -517,6 +541,7 @@ Các đường dẫn Java bên dưới tính từ be/search/src/main/java/com/ma
   document/service/DocumentServiceImpl.java   Lưu và phát hiện thay đổi
   spellcheck/QuerySpellChecker.java           Chọn từ sửa chính tả
   spellcheck/SpellingDictionary.java          Tạo từ điển từ dữ liệu thực
+  spellcheck/ContextModel.java                Đếm và tra các cụm hai, ba tiếng
 
 Từ thư mục gốc dự án
 

@@ -254,7 +254,7 @@ class SearchServiceAndControllerTest {
     }
 
     @Test
-    void refreshesBothDictionariesOnCommitAndNeverCorrectsKnownWords() {
+    void refreshesBothDictionariesOnCommitAndKeepsKnownWordsWithWeakContext() {
         assertSuggestion("sihn", null);
         indexSampleDocuments();
         assertSuggestion("sihn", "sinh");
@@ -266,6 +266,39 @@ class SearchServiceAndControllerTest {
                 "sinh", "", ""));
         assertSuggestion("sihn", "sinh");
         assertSuggestion("sihn đại học", "sinh đại học");
+    }
+
+    @Test
+    void contextualSpellingUsesNeighboringWordsAndPreservesOriginalQuery() {
+        indexerService.indexBatch(List.of(
+                rankedDoc(1, "Thông tin tuyển sinh"),
+                rankedDoc(2, "Tuyển sinh năm nay"),
+                rankedDoc(3, "Tuyển sinh đại học"),
+                rankedDoc(4, "Xinh đẹp"),
+                rankedDoc(5, "Học phí"),
+                rankedDoc(6, "Xem phim phim phim phim phim")));
+        assertSuggestion("tuyển xinh", "tuyển sinh");
+        assertSuggestion("tuyển  xinh đại học", "tuyển  sinh đại học");
+        assertSuggestion("xinh đẹp", null);
+        assertSuggestion("xinh", null);
+        assertSuggestion("Tuyển Xinh", null);
+        assertSuggestion("IT1 học phii 2026", "IT1 học phí 2026");
+        assertSuggestion("hoc phii", "hoc phi");
+        assertSuggestion("học phí", null);
+        assertSuggestion("tuyển sihn", "tuyển sinh");
+        assertSuggestion("\"tuyển xinh\"", null);
+    }
+
+    @Test
+    void trigramBreaksTiedPairsAndContextRefreshesAfterDocumentUpdates() {
+        indexerService.indexBatch(List.of(
+                rankedDoc(1, "alpha matrix omega"),
+                rankedDoc(2, "alpha matric beta"),
+                rankedDoc(3, "beta matric omega")));
+        assertSuggestion("alpha matriz", null);
+        assertSuggestion("alpha matriz omega", "alpha matrix omega");
+        indexerService.indexDocument(rankedDoc(1, "alpha matric omega"));
+        assertSuggestion("alpha matriz omega", "alpha matric omega");
     }
 
     @Test

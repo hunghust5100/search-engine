@@ -60,10 +60,12 @@ Từ `be/search`, chạy `mvn -Dtest=SearchEvaluation test` để so sánh NDCG@
 
 `GET /api/search` và `POST /api/search` trả thêm `suggestedQuery`. Giá trị này là `null` khi không cần sửa hoặc các ứng viên có điểm quá gần nhau. Ví dụ, với dữ liệu tuyển sinh, truy vấn `tuyen sinhh dai hoc` có thể nhận gợi ý `tuyen sinh dai hoc`. Gợi ý chính tả không thay đổi kết quả và điểm xếp hạng của truy vấn gốc. Nhấn gợi ý để tìm lại từ trang đầu với cùng tên miền và kích thước trang.
 
-- V1 tách các từ ghép Lucene theo dấu gạch dưới, đếm số lần xuất hiện trong tiêu đề, mô tả và nội dung của tài liệu còn hiệu lực. V2 gộp tần suất theo dạng bỏ dấu bằng `VietnameseTextNormalizer` khi toàn bộ truy vấn không dấu.
-- Từ điển nằm trong bộ nhớ. Lần tra cứu đầu tiên sau mỗi lần Lucene lưu phiên bản mới sẽ tạo lại từ điển. Không cần thu thập lại dữ liệu.
-- `DirectSpellChecker` trả tối đa 5 ứng viên cho mỗi tiếng chưa có trong từ điển, với tối đa 2 phép sửa theo Damerau-Levenshtein giới hạn của Lucene. Điểm bằng `0.8 * (1 - distance / maxLength) + 0.2 * log(1 + frequency) / log(1 + maxFrequency)`. Tần suất lớn nhất lấy trong nhóm ứng viên. Chỉ gợi ý khi điểm đạt 0,70 và cao hơn ứng viên thứ hai ít nhất 0,02.
-- Chỉ xét các tiếng viết thường gồm 3 đến 32 chữ cái Latin. Hệ thống bỏ qua truy vấn dài hơn 256 ký tự hoặc có cú pháp Lucene đặc biệt. Từng tiếng được xét độc lập, nên lỗi dùng từ đúng chính tả nhưng sai ngữ cảnh vẫn được giữ nguyên.
+Bộ sửa chính tả xét cả tiếng đứng trước và đứng sau. Ví dụ, `tuyển xinh` có thể được gợi ý thành `tuyển sinh`, trong khi `xinh đẹp` vẫn được giữ nguyên. Truy vấn không dấu nhận gợi ý không dấu như `hoc phii` → `hoc phi`. Với truy vấn nhập lẫn hai kiểu, `IT1 học phii` có thể nhận `IT1 học phí`.
+
+- [ContextModel](be/search/src/main/java/com/matrix/search/spellcheck/ContextModel.java) đếm các cụm hai tiếng (Bigram) và ba tiếng (Trigram) trong tiêu đề, mô tả và phần đầu nội dung của tài liệu còn hiệu lực. Mô hình có cả phiên bản giữ dấu và bỏ dấu.
+- [QuerySpellChecker](be/search/src/main/java/com/matrix/search/spellcheck/QuerySpellChecker.java) kết hợp độ gần chính tả, tần suất của tiếng và các cụm khớp với ngữ cảnh. Một tiếng đã có trong từ điển chỉ được đề xuất thay thế khi ngữ cảnh gốc yếu và cụm thay thế có đủ bằng chứng. Với từ lạ thiếu ngữ cảnh, hệ thống dùng cách chấm điểm từng tiếng trước đây.
+- Chỉ sửa tiếng viết thường gồm 3–32 chữ cái Latin. Giữ nguyên khoảng trắng, tên viết hoa, mã ngành và số. Bỏ qua truy vấn dài hơn 256 ký tự hoặc có ký hiệu cú pháp Lucene như dấu ngoặc kép, dấu hai chấm hay dấu gạch nối.
+- Từ điển và mô hình nằm trong bộ nhớ. Lượt gợi ý đầu tiên sau khi khởi động hoặc đổi phiên bản chỉ mục có thể chậm hơn vì phải tạo lại dữ liệu. Có thể dùng ngay chỉ mục hiện có. Chi tiết cách tính điểm nằm ở mục 8 của [mô hình tìm kiếm](MO_HINH_SEARCH.txt).
 
 ### Chuyển dữ liệu từ H2 và sao lưu SQLite
 
